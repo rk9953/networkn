@@ -1,1125 +1,1768 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ArizLive | Real ICMP Ping & Switch PuTTY Console</title>
-  <meta name="description" content="ArizLive - Real-Time ICMP Network Ping Monitor, PuTTY/SSH Switch Diagnostics, and Live NOC Dashboard.">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NetworkN — Enterprise Network Performance Monitor</title>
+<meta name="description" content="NetworkN — Real ICMP Ping, NOC Dashboard, SSH Diagnostics, Local Agent Monitoring">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 
-  <!-- Fonts & Icons -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+/* ===== DESIGN TOKENS ===== */
+:root {
+  --bg:       #0a0e1a;
+  --surface:  #0f1626;
+  --card:     #131c2e;
+  --card2:    #18243b;
+  --border:   rgba(255,255,255,0.07);
+  --border2:  rgba(99,179,237,0.2);
+  --cyan:     #38bdf8;
+  --blue:     #3b82f6;
+  --indigo:   #6366f1;
+  --purple:   #a855f7;
+  --green:    #22c55e;
+  --yellow:   #eab308;
+  --orange:   #f97316;
+  --red:      #ef4444;
+  --text:     #e2e8f0;
+  --muted:    #64748b;
+  --dim:      #334155;
+  --font:     'Inter', sans-serif;
+  --mono:     'JetBrains Mono', monospace;
+  --sidebar:  220px;
+  --top:      56px;
+  --radius:   10px;
+  --shadow:   0 4px 24px rgba(0,0,0,0.5);
+}
 
-  <style>
-    :root {
-      --bg: #060912;
-      --surface: #0b1122;
-      --card: rgba(14, 21, 40, 0.88);
-      --card-hover: rgba(22, 33, 62, 0.95);
-      --border: rgba(255, 255, 255, 0.08);
-      --border-accent: rgba(0, 240, 255, 0.25);
-      --cyan: #00f0ff;
-      --blue: #3b82f6;
-      --purple: #8b5cf6;
-      --green: #10b981;
-      --yellow: #f59e0b;
-      --red: #ef4444;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --dim: #475569;
-      --font: 'Outfit', sans-serif;
-      --mono: 'JetBrains Mono', monospace;
-    }
+/* ===== RESET ===== */
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:100vh;display:flex;overflow:hidden;}
 
-    * { margin:0; padding:0; box-sizing:border-box; }
-    body {
-      font-family: var(--font);
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      overflow-x: hidden;
-      padding-bottom: 60px;
-    }
+/* ===== SCROLLBAR ===== */
+::-webkit-scrollbar{width:5px;height:5px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:var(--dim);border-radius:3px;}
+::-webkit-scrollbar-thumb:hover{background:var(--muted);}
 
-    /* Ambient background glow */
-    .glow { position: fixed; border-radius: 50%; filter: blur(160px); pointer-events: none; z-index: 0; opacity: 0.11; }
-    .g1 { width: 750px; height: 750px; background: var(--cyan); top: -200px; left: -200px; }
-    .g2 { width: 700px; height: 700px; background: var(--purple); bottom: -200px; right: -200px; }
+/* ===== SIDEBAR ===== */
+.sidebar{
+  width:var(--sidebar);min-width:var(--sidebar);
+  background:var(--surface);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;height:100vh;overflow-y:auto;
+  flex-shrink:0;position:fixed;left:0;top:0;bottom:0;z-index:50;
+}
+.sb-logo{
+  padding:1.1rem 1rem 1rem;
+  display:flex;align-items:center;gap:0.7rem;
+  border-bottom:1px solid var(--border);
+}
+.sb-logo-icon{
+  width:36px;height:36px;border-radius:9px;
+  background:linear-gradient(135deg,var(--cyan),var(--blue));
+  display:flex;align-items:center;justify-content:center;
+  font-size:1.1rem;color:#000;flex-shrink:0;
+}
+.sb-logo-text{font-size:1.1rem;font-weight:700;letter-spacing:-0.3px;}
+.sb-logo-text span{color:var(--cyan);}
+.sb-tag{font-family:var(--mono);font-size:0.57rem;color:var(--muted);letter-spacing:1px;text-transform:uppercase;}
 
-    /* ===== NAVBAR ===== */
-    .navbar {
-      position: sticky; top: 0; z-index: 100;
-      background: rgba(6, 9, 18, 0.92);
-      backdrop-filter: blur(20px);
-      border-bottom: 1px solid var(--border);
-      padding: 0.75rem 1.5rem;
-      display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
-    }
-    .brand { display: flex; align-items: center; gap: 0.85rem; }
-    .brand-icon {
-      width: 42px; height: 42px;
-      background: linear-gradient(135deg, var(--cyan), #2563eb);
-      border-radius: 11px;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1.3rem; color: #000;
-      box-shadow: 0 0 20px rgba(0, 240, 255, 0.4);
-    }
-    .brand-title { font-size: 1.3rem; font-weight: 800; letter-spacing: -0.5px; }
-    .brand-title span { color: var(--cyan); text-shadow: 0 0 10px rgba(0, 240, 255, 0.4); }
-    .brand-tag { font-family: var(--mono); font-size: 0.62rem; color: var(--cyan); letter-spacing: 1.5px; font-weight: 700; text-transform: uppercase; }
+.sb-section{padding:0.6rem 0.5rem 0.3rem;font-size:0.6rem;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:1px;}
 
-    /* Status Badges */
-    .ws-badge {
-      display: flex; align-items: center; gap: 0.45rem;
-      padding: 0.35rem 0.8rem; border-radius: 99px;
-      font-family: var(--mono); font-size: 0.75rem; font-weight: 700;
-      border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1); color: var(--red);
-      transition: all 0.3s;
-    }
-    .ws-badge.online { border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.12); color: var(--green); }
+.sb-item{
+  display:flex;align-items:center;gap:0.65rem;
+  padding:0.55rem 1rem;margin:0.08rem 0.4rem;border-radius:var(--radius);
+  font-size:0.84rem;font-weight:500;color:var(--muted);cursor:pointer;
+  transition:all 0.15s;border:1px solid transparent;
+  text-decoration:none;
+}
+.sb-item:hover{background:rgba(255,255,255,0.05);color:var(--text);}
+.sb-item.active{background:rgba(56,189,248,0.1);color:var(--cyan);border-color:rgba(56,189,248,0.2);}
+.sb-item i{width:16px;text-align:center;font-size:0.85rem;}
+.sb-item .sb-badge{margin-left:auto;font-size:0.65rem;font-family:var(--mono);font-weight:700;padding:0.1rem 0.4rem;border-radius:99px;}
+.sb-badge.red{background:rgba(239,68,68,0.15);color:var(--red);}
+.sb-badge.green{background:rgba(34,197,94,0.15);color:var(--green);}
+.sb-badge.cyan{background:rgba(56,189,248,0.15);color:var(--cyan);}
 
-    .nav-pills { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-    .pill {
-      display: flex; align-items: center; gap: 0.4rem;
-      padding: 0.35rem 0.8rem; border-radius: 99px;
-      font-family: var(--mono); font-size: 0.78rem; font-weight: 700;
-      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03);
-      cursor: pointer; transition: all 0.2s; user-select: none;
-    }
-    .pill:hover { transform: translateY(-2px); }
-    .pill.p-green { color: var(--green); border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.08); }
-    .pill.p-red   { color: var(--red); border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.08); }
-    .pill.active  { box-shadow: 0 0 14px currentColor; }
+.sb-bottom{margin-top:auto;padding:0.75rem;border-top:1px solid var(--border);}
+.sb-status{font-family:var(--mono);font-size:0.68rem;color:var(--muted);}
+.sb-status .dot{width:7px;height:7px;border-radius:50%;display:inline-block;vertical-align:middle;margin-right:4px;}
 
-    .pd { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
-    .pd.g { background: var(--green); box-shadow: 0 0 7px var(--green); }
-    .pd.r { background: var(--red); box-shadow: 0 0 7px var(--red); animation: pdAnim 0.8s infinite; }
-    @keyframes pdAnim { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+/* ===== MAIN AREA ===== */
+.main-wrap{margin-left:var(--sidebar);flex:1;display:flex;flex-direction:column;min-height:100vh;overflow:hidden;}
 
-    /* ===== ADD FORM BAR ===== */
-    .add-panel {
-      background: var(--card); border-bottom: 1px solid var(--border);
-      padding: 0.85rem 1.5rem; display: flex; align-items: flex-end; gap: 0.65rem; flex-wrap: wrap;
-    }
-    .fld { display: flex; flex-direction: column; gap: 0.25rem; }
-    .fld label { font-size: 0.68rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
-    .inp {
-      background: rgba(0, 0, 0, 0.55); border: 1px solid var(--border);
-      border-radius: 9px; padding: 0.52rem 0.8rem;
-      color: var(--text); font-family: var(--mono); font-size: 0.82rem; outline: none;
-      transition: border-color 0.2s, box-shadow 0.2s;
-    }
-    .inp:focus { border-color: var(--cyan); box-shadow: 0 0 10px rgba(0, 240, 255, 0.25); }
-    .inp.w200 { width: 200px; }
-    .inp.w160 { width: 160px; }
-    .inp.w120 { width: 120px; }
-    .inp.w100 { width: 100px; }
+/* ===== TOPBAR ===== */
+.topbar{
+  height:var(--top);min-height:var(--top);
+  background:var(--surface);border-bottom:1px solid var(--border);
+  display:flex;align-items:center;gap:1rem;padding:0 1.25rem;
+  position:sticky;top:0;z-index:40;flex-shrink:0;
+}
+.tb-title{font-size:1rem;font-weight:700;flex:1;}
+.tb-actions{display:flex;align-items:center;gap:0.6rem;}
 
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 0.42rem;
-      padding: 0.55rem 1rem; border-radius: 9px; border: none;
-      font-size: 0.82rem; font-weight: 700; cursor: pointer;
-      font-family: var(--font); transition: all 0.2s; white-space: nowrap;
-    }
-    .btn:hover { transform: translateY(-2px); filter: brightness(1.15); }
-    .btn-cyan   { background: var(--cyan); color: #000; box-shadow: 0 0 14px rgba(0, 240, 255, 0.3); }
-    .btn-green  { background: var(--green); color: #000; box-shadow: 0 0 14px rgba(16, 185, 129, 0.3); }
-    .btn-red    { background: var(--red); color: #fff; box-shadow: 0 0 14px rgba(239, 68, 68, 0.3); }
-    .btn-purple { background: var(--purple); color: #fff; box-shadow: 0 0 14px rgba(139, 92, 246, 0.3); }
-    .btn-putty  { background: linear-gradient(135deg, #10b981, #0284c7); color: #fff; font-family: var(--mono); font-weight: 800; box-shadow: 0 0 14px rgba(2, 132, 199, 0.35); }
-    .btn-dark   { background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border); color: var(--text); }
-    .btn-sm     { padding: 0.32rem 0.65rem; font-size: 0.74rem; border-radius: 7px; }
-    .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none !important; }
+/* ===== CONTENT ===== */
+.content{flex:1;overflow-y:auto;padding:1.25rem;}
 
-    /* ===== CONTROLS ===== */
-    .controls {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 0.65rem 1.5rem; gap: 1rem; flex-wrap: wrap;
-      border-bottom: 1px solid var(--border); background: rgba(6, 9, 18, 0.7);
-    }
-    .sw { position: relative; flex: 1; max-width: 320px; min-width: 180px; }
-    .sw i { position: absolute; left: 0.8rem; top: 50%; transform: translateY(-50%); color: var(--dim); font-size: 0.85rem; }
-    .sinp {
-      width: 100%; background: rgba(0, 0, 0, 0.45); border: 1px solid var(--border);
-      border-radius: 9px; padding: 0.48rem 0.75rem 0.48rem 2.1rem;
-      color: var(--text); font-family: var(--font); font-size: 0.83rem; outline: none;
-    }
-    .sinp:focus { border-color: var(--cyan); }
-    .cr { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
-    .sel {
-      background: rgba(0, 0, 0, 0.45); border: 1px solid var(--border);
-      color: var(--text); padding: 0.45rem 0.75rem; border-radius: 9px;
-      font-size: 0.82rem; outline: none; font-family: var(--font);
-    }
+/* ===== KPI CARDS ===== */
+.kpi-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:0.75rem;margin-bottom:1.25rem;}
+.kpi{
+  background:var(--card);border:1px solid var(--border);border-radius:var(--radius);
+  padding:1rem;display:flex;flex-direction:column;gap:0.5rem;
+  transition:border-color 0.2s;
+}
+.kpi:hover{border-color:var(--border2);}
+.kpi-label{font-size:0.7rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;display:flex;align-items:center;gap:0.4rem;}
+.kpi-value{font-size:1.8rem;font-weight:700;line-height:1;font-family:var(--mono);}
+.kpi-sub{font-size:0.72rem;color:var(--muted);}
+.kpi.k-green  .kpi-value{color:var(--green);}
+.kpi.k-red    .kpi-value{color:var(--red);}
+.kpi.k-yellow .kpi-value{color:var(--yellow);}
+.kpi.k-cyan   .kpi-value{color:var(--cyan);}
+.kpi.k-muted  .kpi-value{color:var(--muted);}
 
-    /* ===== GRID ===== */
-    .grid-wrap { padding: 1rem 1.5rem; }
-    .sites-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); gap: 0.95rem; }
+/* ===== BUTTONS ===== */
+.btn{
+  display:inline-flex;align-items:center;gap:0.4rem;
+  padding:0.45rem 0.9rem;border-radius:var(--radius);border:none;
+  font-size:0.8rem;font-weight:600;cursor:pointer;font-family:var(--font);
+  transition:all 0.15s;white-space:nowrap;
+}
+.btn:hover{filter:brightness(1.15);}
+.btn:disabled{opacity:0.4;cursor:not-allowed;filter:none !important;}
+.btn-cyan{background:var(--cyan);color:#000;}
+.btn-blue{background:var(--blue);color:#fff;}
+.btn-green{background:var(--green);color:#000;}
+.btn-red{background:var(--red);color:#fff;}
+.btn-purple{background:var(--purple);color:#fff;}
+.btn-ghost{background:rgba(255,255,255,0.05);border:1px solid var(--border);color:var(--text);}
+.btn-sm{padding:0.3rem 0.65rem;font-size:0.74rem;border-radius:7px;}
+.btn-xs{padding:0.22rem 0.5rem;font-size:0.7rem;border-radius:5px;}
 
-    .site-card {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 14px; padding: 0.95rem 1.1rem;
-      display: flex; flex-direction: column; gap: 0.65rem;
-      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-      position: relative; overflow: hidden;
-    }
-    .site-card:hover { transform: translateY(-3px); background: var(--card-hover); border-color: var(--border-accent); }
+/* ===== SECTION PANELS ===== */
+.panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:1rem;}
+.panel-head{
+  padding:0.75rem 1rem;border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:0.84rem;font-weight:700;
+}
+.panel-head-left{display:flex;align-items:center;gap:0.6rem;}
+.panel-body{padding:1rem;}
+.panel-body-np{padding:0;}
 
-    .s-up { border-left: 5px solid var(--green); }
-    .s-up:hover { box-shadow: 0 0 20px rgba(16, 185, 129, 0.18); }
+/* ===== ADD FORM ===== */
+.add-form{display:flex;flex-wrap:wrap;gap:0.6rem;align-items:flex-end;}
+.fld{display:flex;flex-direction:column;gap:0.2rem;}
+.fld label{font-size:0.67rem;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.4px;}
+.inp{
+  background:rgba(0,0,0,0.5);border:1px solid var(--border);border-radius:7px;
+  padding:0.45rem 0.7rem;color:var(--text);font-family:var(--mono);font-size:0.8rem;outline:none;
+  transition:border-color 0.15s,box-shadow 0.15s;
+}
+.inp:focus{border-color:var(--cyan);box-shadow:0 0 0 2px rgba(56,189,248,0.15);}
+.w180{width:180px;}.w150{width:150px;}.w120{width:120px;}.w90{width:90px;}
 
-    .s-down {
-      border-left: 5px solid var(--red);
-      background: rgba(239, 68, 68, 0.08);
-      animation: borderFlash 1.6s infinite alternate;
-    }
-    @keyframes borderFlash {
-      from { border-left-color: rgba(239, 68, 68, 0.4); }
-      to { border-left-color: var(--red); box-shadow: 0 0 20px rgba(239, 68, 68, 0.35); }
-    }
+/* ===== TABLE ===== */
+.tbl{width:100%;border-collapse:collapse;font-size:0.82rem;}
+.tbl th{
+  text-align:left;font-size:0.68rem;font-weight:700;color:var(--muted);
+  text-transform:uppercase;letter-spacing:0.5px;
+  padding:0.6rem 0.9rem;border-bottom:1px solid var(--border);
+  background:var(--surface);position:sticky;top:0;z-index:1;
+}
+.tbl td{padding:0.55rem 0.9rem;border-bottom:1px solid rgba(255,255,255,0.03);vertical-align:middle;}
+.tbl tr:hover td{background:rgba(255,255,255,0.025);}
+.tbl tr:last-child td{border-bottom:none;}
 
-    .s-yel { border-left: 5px solid var(--yellow); background: rgba(245, 158, 11, 0.06); }
-    .s-pend { border-left: 5px solid var(--dim); }
+/* ===== STATUS BADGES ===== */
+.badge{
+  display:inline-flex;align-items:center;gap:0.3rem;
+  padding:0.2rem 0.55rem;border-radius:99px;
+  font-size:0.68rem;font-weight:700;font-family:var(--mono);
+  border:1px solid;white-space:nowrap;
+}
+.b-up      {color:var(--green); border-color:rgba(34,197,94,0.3);  background:rgba(34,197,94,0.1);}
+.b-down    {color:var(--red);   border-color:rgba(239,68,68,0.3);  background:rgba(239,68,68,0.1);}
+.b-timeout {color:var(--orange);border-color:rgba(249,115,22,0.3); background:rgba(249,115,22,0.08);}
+.b-degraded{color:var(--yellow);border-color:rgba(234,179,8,0.3);  background:rgba(234,179,8,0.08);}
+.b-unknown {color:var(--muted); border-color:rgba(100,116,139,0.3);background:rgba(100,116,139,0.1);}
+.b-unreachable{color:var(--purple);border-color:rgba(168,85,247,0.3);background:rgba(168,85,247,0.08);}
+.b-agent   {color:var(--indigo);border-color:rgba(99,102,241,0.3); background:rgba(99,102,241,0.08);}
 
-    .ct { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
-    .cn-wrap { display: flex; flex-direction: column; gap: 0.15rem; }
-    .cn { font-size: 0.96rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
-    .csw { font-size: 0.7rem; color: var(--muted); font-family: var(--mono); }
-    .cip { font-family: var(--mono); font-size: 0.78rem; color: var(--cyan); font-weight: 600; }
+/* ===== SPARKLINE ===== */
+.spark{display:flex;align-items:flex-end;gap:1.5px;height:24px;min-width:60px;}
+.sp-b{flex:1;min-width:3px;border-radius:2px;background:var(--cyan);transition:height 0.3s;}
+.sp-b.sp-dn{background:var(--red);}
+.sp-b.sp-hi{background:var(--yellow);}
+.sp-b.sp-null{background:var(--dim);}
 
-    .sbadge {
-      font-size: 0.68rem; font-weight: 800; font-family: var(--mono);
-      padding: 0.22rem 0.55rem; border-radius: 6px; flex-shrink: 0;
-      display: inline-flex; align-items: center; gap: 0.3rem;
-    }
-    .sb-up  { background: rgba(16, 185, 129, 0.15); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.3); }
-    .sb-dn  { background: rgba(239, 68, 68, 0.2); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.5); }
-    .sb-yl  { background: rgba(245, 158, 11, 0.15); color: var(--yellow); border: 1px solid rgba(245, 158, 11, 0.35); }
-    .sb-pd  { background: rgba(100, 116, 139, 0.15); color: var(--dim); }
+/* ===== DEVICE ACTIONS ===== */
+.row-actions{display:flex;gap:0.3rem;}
 
-    /* Stats Grid */
-    .c-stats {
-      display: grid; grid-template-columns: 1fr 1fr 1fr;
-      background: rgba(0, 0, 0, 0.35); border-radius: 8px;
-      padding: 0.45rem 0.6rem; gap: 0.3rem;
-      border: 1px solid rgba(255, 255, 255, 0.04);
-    }
-    .stat-item { display: flex; flex-direction: column; align-items: center; text-align: center; }
-    .stat-lbl { font-size: 0.6rem; color: var(--muted); text-transform: uppercase; font-weight: 700; }
-    .stat-val { font-family: var(--mono); font-size: 0.8rem; font-weight: 800; }
+/* ===== SEARCH / FILTER BAR ===== */
+.filter-bar{display:flex;align-items:center;gap:0.6rem;padding:0.6rem 1rem;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+.search-wrap{position:relative;flex:1;min-width:180px;max-width:320px;}
+.search-wrap i{position:absolute;left:0.7rem;top:50%;transform:translateY(-50%);color:var(--dim);font-size:0.8rem;}
+.search-inp{width:100%;background:rgba(0,0,0,0.4);border:1px solid var(--border);border-radius:7px;padding:0.4rem 0.7rem 0.4rem 2rem;color:var(--text);font-family:var(--font);font-size:0.82rem;outline:none;}
+.search-inp:focus{border-color:var(--cyan);}
+.sel{background:rgba(0,0,0,0.4);border:1px solid var(--border);color:var(--text);padding:0.4rem 0.65rem;border-radius:7px;font-size:0.8rem;outline:none;font-family:var(--font);}
+.filter-chip{
+  display:inline-flex;align-items:center;gap:0.35rem;
+  padding:0.3rem 0.7rem;border-radius:99px;font-size:0.74rem;font-weight:600;
+  border:1px solid;cursor:pointer;transition:all 0.15s;
+}
+.fc-all{color:var(--text);border-color:var(--border);}
+.fc-all.on{background:rgba(255,255,255,0.1);}
+.fc-up{color:var(--green);border-color:rgba(34,197,94,0.3);}
+.fc-up.on{background:rgba(34,197,94,0.1);}
+.fc-down{color:var(--red);border-color:rgba(239,68,68,0.3);}
+.fc-down.on{background:rgba(239,68,68,0.1);}
+.fc-warn{color:var(--yellow);border-color:rgba(234,179,8,0.3);}
+.fc-warn.on{background:rgba(234,179,8,0.08);}
 
-    /* Sparkline */
-    .sparkline-wrap {
-      display: flex; align-items: flex-end; gap: 2px;
-      height: 22px; width: 100%;
-      background: rgba(0, 0, 0, 0.25);
-      border-radius: 5px; padding: 2px 4px;
-    }
-    .spark-bar {
-      flex: 1; min-width: 4px; border-radius: 2px;
-      background: var(--cyan); transition: height 0.3s;
-    }
-    .spark-bar.dn { background: var(--red); }
-    .spark-bar.hi { background: var(--yellow); }
+/* ===== SECTION VIEWS ===== */
+.view{display:none;flex-direction:column;gap:1rem;}
+.view.active{display:flex;}
 
-    /* Card Actions */
-    .card-actions {
-      display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;
-      margin-top: 0.2rem; padding-top: 0.3rem; border-top: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .ca-left { display: flex; align-items: center; gap: 0.35rem; }
-    .ca-right { display: flex; align-items: center; gap: 0.35rem; }
+/* ===== ALERTS FEED ===== */
+.alert-feed{max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:0.3rem;padding:0.5rem 0;}
+.alert-row{display:flex;align-items:flex-start;gap:0.6rem;padding:0.4rem 1rem;border-radius:7px;font-size:0.8rem;}
+.alert-row:hover{background:rgba(255,255,255,0.03);}
+.alert-row .ar-icon{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:0.65rem;flex-shrink:0;margin-top:1px;}
+.ar-down .ar-icon{background:rgba(239,68,68,0.15);color:var(--red);}
+.ar-up   .ar-icon{background:rgba(34,197,94,0.15); color:var(--green);}
+.ar-warn .ar-icon{background:rgba(234,179,8,0.15);  color:var(--yellow);}
+.ar-info .ar-icon{background:rgba(56,189,248,0.1);  color:var(--cyan);}
+.ar-ts{font-family:var(--mono);font-size:0.68rem;color:var(--dim);}
+.ar-msg{flex:1;}
 
-    .dt-badge {
-      font-family: var(--mono); font-size: 0.68rem; font-weight: 700;
-      color: #ff5e78; background: rgba(255, 42, 75, 0.15);
-      padding: 0.2rem 0.45rem; border-radius: 5px;
-      display: flex; align-items: center; gap: 0.3rem;
-    }
+/* ===== TOPOLOGY ===== */
+.topology-canvas{
+  width:100%;min-height:400px;background:var(--surface);border-radius:var(--radius);
+  border:1px solid var(--border);position:relative;overflow:auto;
+}
+.topo-node{
+  position:absolute;background:var(--card2);border:1px solid var(--border);
+  border-radius:10px;padding:0.6rem 0.8rem;min-width:120px;text-align:center;
+  cursor:move;user-select:none;transition:border-color 0.2s;z-index:5;
+}
+.topo-node:hover{border-color:var(--border2);}
+.topo-node.tn-up  {border-left:3px solid var(--green);}
+.topo-node.tn-down{border-left:3px solid var(--red);  animation:tFlash 1.5s infinite alternate;}
+.topo-node.tn-warn{border-left:3px solid var(--yellow);}
+@keyframes tFlash{from{box-shadow:none;}to{box-shadow:0 0 14px rgba(239,68,68,0.4);}}
+.topo-node .tn-name{font-size:0.8rem;font-weight:700;}
+.topo-node .tn-ip  {font-family:var(--mono);font-size:0.68rem;color:var(--cyan);}
+.topo-node .tn-lat {font-family:var(--mono);font-size:0.72rem;color:var(--muted);}
 
-    /* ===== EMPTY STATE ===== */
-    .empty-state {
-      grid-column: 1/-1;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      text-align: center; padding: 3.5rem 1.5rem;
-      background: var(--card); border-radius: 16px; border: 1px solid var(--border);
-    }
-    .empty-icon {
-      width: 70px; height: 70px; border-radius: 18px;
-      background: rgba(0, 240, 255, 0.08); border: 1px solid rgba(0, 240, 255, 0.2);
-      display: flex; align-items: center; justify-content: center;
-      font-size: 2rem; color: var(--cyan); margin-bottom: 1.2rem;
-    }
+/* ===== TERMINAL MODAL ===== */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.85);backdrop-filter:blur(6px);z-index:200;display:none;align-items:center;justify-content:center;padding:1rem;}
+.modal-overlay.open{display:flex;}
+.modal-box{background:var(--surface);border:1px solid var(--border2);border-radius:14px;width:100%;max-width:800px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 0 60px rgba(56,189,248,0.15);}
+.modal-head{padding:0.85rem 1.1rem;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;}
+.modal-title{font-size:0.95rem;font-weight:700;display:flex;align-items:center;gap:0.5rem;}
+.modal-close{background:none;border:none;color:var(--muted);font-size:1.1rem;cursor:pointer;}
+.modal-close:hover{color:var(--text);}
+.modal-body{padding:1rem;overflow-y:auto;display:flex;flex-direction:column;gap:0.8rem;}
 
-    /* ===== MODALS ===== */
-    .modal-overlay {
-      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(8px);
-      z-index: 1000; display: none; align-items: center; justify-content: center; padding: 1rem;
-    }
-    .modal-overlay.open { display: flex; }
-    .modal-box {
-      background: var(--surface); border: 1px solid var(--border-accent);
-      border-radius: 16px; width: 100%; max-width: 780px; max-height: 90vh;
-      display: flex; flex-direction: column; overflow: hidden;
-      box-shadow: 0 0 50px rgba(0, 240, 255, 0.2);
-    }
-    .mhead {
-      background: rgba(14, 21, 40, 0.9); padding: 0.9rem 1.3rem;
-      border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; align-items: center;
-    }
-    .mtitle { font-size: 1.1rem; font-weight: 800; display: flex; align-items: center; gap: 0.6rem; }
-    .mclose { background: none; border: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; }
-    .mclose:hover { color: #fff; }
-    .mbody { padding: 1.2rem 1.4rem; overflow-y: auto; display: flex; flex-direction: column; gap: 1rem; }
+.terminal{
+  background:#040911;border:1px solid rgba(56,189,248,0.15);border-radius:8px;
+  padding:0.8rem;font-family:var(--mono);font-size:0.78rem;color:#4ade80;
+  min-height:200px;max-height:360px;overflow-y:auto;white-space:pre-wrap;line-height:1.6;
+}
 
-    .term-window {
-      background: #040711; border: 1px solid rgba(0, 240, 255, 0.2);
-      border-radius: 10px; padding: 1rem;
-      font-family: var(--mono); font-size: 0.82rem; color: #4ade80;
-      min-height: 220px; max-height: 340px; overflow-y: auto;
-      white-space: pre-wrap; line-height: 1.5;
-    }
+/* ===== AGENT MODAL ===== */
+.agent-card{background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:0.8rem 1rem;display:flex;align-items:center;gap:0.8rem;}
+.agent-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
+.agent-dot.on{background:var(--green);box-shadow:0 0 8px var(--green);}
+.agent-dot.off{background:var(--dim);}
 
-    .cmd-preset-grid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.5rem;
-    }
-    .cmd-btn {
-      background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border);
-      color: var(--text); padding: 0.4rem 0.6rem; border-radius: 7px;
-      font-family: var(--mono); font-size: 0.73rem; text-align: left; cursor: pointer;
-      transition: all 0.2s;
-    }
-    .cmd-btn:hover { background: rgba(0, 240, 255, 0.15); border-color: var(--cyan); color: #fff; }
+/* ===== TOAST ===== */
+.toast-box{position:fixed;top:1rem;right:1.25rem;z-index:300;display:flex;flex-direction:column;gap:0.4rem;max-width:320px;}
+.toast{
+  background:var(--card2);border:1px solid var(--border2);
+  padding:0.65rem 1rem;border-radius:9px;font-size:0.82rem;
+  display:flex;align-items:center;gap:0.5rem;
+  box-shadow:0 8px 24px rgba(0,0,0,0.6);
+  animation:toastIn 0.25s ease;
+}
+@keyframes toastIn{from{transform:translateX(110%);opacity:0;}to{transform:translateX(0);opacity:1;}}
 
-    /* Toast */
-    .toast-box {
-      position: fixed; top: 1.2rem; right: 1.5rem; z-index: 2000;
-      display: flex; flex-direction: column; gap: 0.5rem;
-    }
-    .toast {
-      background: var(--card-hover); border: 1px solid var(--border-accent);
-      padding: 0.75rem 1.1rem; border-radius: 10px; font-size: 0.85rem;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
-      display: flex; align-items: center; gap: 0.6rem;
-      animation: toastIn 0.3s ease;
-    }
-    @keyframes toastIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+/* ===== CHART WRAPPER ===== */
+.chart-wrap{position:relative;height:220px;width:100%;}
 
-    /* Feed Drawer */
-    .alarm-feed {
-      margin: 1rem 1.5rem 0 1.5rem;
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 12px; padding: 0.75rem 1rem;
-      display: flex; flex-direction: column; gap: 0.4rem;
-    }
-    .af-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; font-weight: 800; color: var(--muted); text-transform: uppercase; }
-    .af-list { display: flex; flex-direction: column; gap: 0.3rem; max-height: 90px; overflow-y: auto; font-family: var(--mono); font-size: 0.76rem; }
-    .af-row { display: flex; align-items: center; gap: 0.5rem; }
-  </style>
+/* ===== PING DIAG ===== */
+.ping-results{font-family:var(--mono);font-size:0.78rem;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:0.8rem;min-height:60px;white-space:pre-wrap;color:var(--cyan);max-height:300px;overflow-y:auto;}
+
+/* ===== TOPOLOGY LINES (SVG overlay) ===== */
+#topo-svg{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:2;}
+
+/* ===== AGENT INSTALL BOX ===== */
+.install-box{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:1rem 1.2rem;}
+.code-block{background:#020609;border:1px solid var(--border);border-radius:7px;padding:0.8rem 1rem;font-family:var(--mono);font-size:0.78rem;color:#7ee8a2;white-space:pre;overflow-x:auto;}
+
+/* ===== RESPONSIVE ===== */
+@media(max-width:768px){
+  .sidebar{width:0;overflow:hidden;}
+  .main-wrap{margin-left:0;}
+  .kpi-row{grid-template-columns:repeat(2,1fr);}
+}
+
+/* ===== UTILITY ===== */
+.text-cyan{color:var(--cyan);}
+.text-green{color:var(--green);}
+.text-red{color:var(--red);}
+.text-muted{color:var(--muted);}
+.text-mono{font-family:var(--mono);}
+.flex-center{display:flex;align-items:center;justify-content:center;}
+.gap-xs{gap:0.3rem;}
+.fw700{font-weight:700;}
+.mb-sm{margin-bottom:0.6rem;}
+.fs-sm{font-size:0.8rem;}
+
+.empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:3rem;gap:0.8rem;color:var(--muted);text-align:center;}
+.empty-state i{font-size:2.5rem;color:var(--dim);}
+
+.conn-status{font-family:var(--mono);font-size:0.72rem;padding:0.3rem 0.7rem;border-radius:99px;border:1px solid;display:flex;align-items:center;gap:0.4rem;}
+.cs-live{color:var(--green);border-color:rgba(34,197,94,0.3);background:rgba(34,197,94,0.08);}
+.cs-off{color:var(--red);border-color:rgba(239,68,68,0.3);background:rgba(239,68,68,0.08);}
+.dot-pulse{width:7px;height:7px;border-radius:50%;background:currentColor;animation:pulse 1.2s infinite;}
+@keyframes pulse{0%,100%{opacity:0.3;}50%{opacity:1;}}
+</style>
 </head>
 <body>
 
-  <div class="glow g1"></div>
-  <div class="glow g2"></div>
-
-  <!-- Audio Alerts -->
-  <audio id="snd-down" src="https://assets.mixkit.co/active_storage/sfx/2874/2874-preview.mp3" preload="auto"></audio>
-  <audio id="snd-up" src="https://assets.mixkit.co/active_storage/sfx/1435/1435-preview.mp3" preload="auto"></audio>
-
-  <!-- NAVBAR -->
-  <header class="navbar">
-    <div class="brand">
-      <div class="brand-icon">
-        <i class="fa-solid fa-satellite-dish"></i>
-      </div>
-      <div>
-        <div class="brand-title">Ariz<span>Live</span></div>
-        <div class="brand-tag">Real ICMP Ping & Switch Console</div>
-      </div>
+<!-- ===== SIDEBAR ===== -->
+<nav class="sidebar">
+  <div class="sb-logo">
+    <div class="sb-logo-icon"><i class="fa-solid fa-network-wired"></i></div>
+    <div>
+      <div class="sb-logo-text">Network<span>N</span></div>
+      <div class="sb-tag">NPM Dashboard</div>
     </div>
+  </div>
 
-    <!-- Live Status Indicators -->
-    <div class="nav-pills">
-      <div class="ws-badge" id="ws-badge">
-        <span class="pd r"></span> <span id="ws-txt">Connecting...</span>
+  <div class="sb-section">Main</div>
+  <a class="sb-item active" onclick="showView('overview')" id="nav-overview">
+    <i class="fa-solid fa-gauge-high"></i> Overview
+  </a>
+  <a class="sb-item" onclick="showView('monitoring')" id="nav-monitoring">
+    <i class="fa-solid fa-wave-square"></i> Live Monitoring
+    <span class="sb-badge red" id="sb-down-cnt">0</span>
+  </a>
+  <a class="sb-item" onclick="showView('devices')" id="nav-devices">
+    <i class="fa-solid fa-server"></i> Devices
+    <span class="sb-badge cyan" id="sb-dev-cnt">0</span>
+  </a>
+
+  <div class="sb-section">Network</div>
+  <a class="sb-item" onclick="showView('topology')" id="nav-topology">
+    <i class="fa-solid fa-diagram-project"></i> Topology
+  </a>
+  <a class="sb-item" onclick="showView('analytics')" id="nav-analytics">
+    <i class="fa-solid fa-chart-line"></i> Analytics
+  </a>
+  <a class="sb-item" onclick="showView('alerts')" id="nav-alerts">
+    <i class="fa-solid fa-bell"></i> Alerts &amp; Events
+    <span class="sb-badge red" id="sb-alert-cnt" style="display:none">!</span>
+  </a>
+
+  <div class="sb-section">Tools</div>
+  <a class="sb-item" onclick="showView('ping')" id="nav-ping">
+    <i class="fa-solid fa-crosshairs"></i> Ping Diagnostics
+  </a>
+  <a class="sb-item" onclick="showView('traceroute')" id="nav-traceroute">
+    <i class="fa-solid fa-route"></i> Traceroute
+  </a>
+  <a class="sb-item" onclick="showView('terminal')" id="nav-terminal">
+    <i class="fa-solid fa-terminal"></i> SSH Terminal
+  </a>
+
+  <div class="sb-section">System</div>
+  <a class="sb-item" onclick="showView('agent')" id="nav-agent">
+    <i class="fa-solid fa-robot"></i> Local Agent
+    <span class="sb-badge green" id="sb-agent-cnt">0</span>
+  </a>
+  <a class="sb-item" onclick="showView('reports')" id="nav-reports">
+    <i class="fa-solid fa-file-chart-column"></i> Reports
+  </a>
+  <a class="sb-item" onclick="showView('settings')" id="nav-settings">
+    <i class="fa-solid fa-gear"></i> Settings
+  </a>
+
+  <div class="sb-bottom">
+    <div class="sb-status">
+      <span class="dot" id="ws-dot" style="background:var(--red);box-shadow:0 0 6px var(--red);"></span>
+      <span id="ws-label">Offline</span>
+    </div>
+  </div>
+</nav>
+
+<!-- ===== MAIN AREA ===== -->
+<div class="main-wrap">
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="tb-title" id="tb-title">Overview</div>
+    <div class="tb-actions">
+      <div class="conn-status cs-off" id="ws-badge">
+        <span class="dot-pulse"></span>
+        <span id="ws-txt">Connecting...</span>
       </div>
-
-      <div class="pill p-green" onclick="setFilter('up')" id="pill-up">
-        <span class="pd g"></span> <span id="cnt-up">0</span> Online
-      </div>
-      <div class="pill p-red" onclick="setFilter('down')" id="pill-down">
-        <span class="pd r"></span> <span id="cnt-down">0</span> Down
-      </div>
-
-      <button class="btn btn-putty btn-sm" onclick="openPuttyModal('', '10.0.0.1', 'Core-Switch')">
-        <i class="fa-solid fa-terminal"></i> PuTTY / SSH
-      </button>
-
-      <button class="btn btn-dark btn-sm" id="btn-mute" onclick="toggleMute()">
-        <i class="fa-solid fa-volume-high" id="mute-icon"></i>
-      </button>
+      <button class="btn btn-ghost btn-sm" onclick="pingAllNow()"><i class="fa-solid fa-rotate"></i> Ping All</button>
+      <button class="btn btn-ghost btn-sm" onclick="openBulk()"><i class="fa-solid fa-file-import"></i> Bulk Import</button>
+      <button class="btn btn-ghost btn-sm" id="mute-btn" onclick="toggleMute()"><i class="fa-solid fa-volume-high" id="mute-icon"></i></button>
     </div>
   </header>
 
-  <!-- ADD DEVICE BAR -->
-  <section class="add-panel">
-    <div class="fld">
-      <label>Device Name / Tag</label>
-      <input type="text" id="add-name" class="inp w200" placeholder="e.g. Spine-SW-01 / Core-Router" />
-    </div>
+  <!-- CONTENT -->
+  <main class="content">
 
-    <div class="fld">
-      <label>IP Address / Hostname</label>
-      <input type="text" id="add-ip" class="inp w160" placeholder="10.0.0.1 or 8.8.8.8" onkeydown="if(event.key==='Enter') addNewSite()" />
-    </div>
-
-    <div class="fld">
-      <label>Switch / Port Ref</label>
-      <input type="text" id="add-sw" class="inp w120" placeholder="SW-P1" />
-    </div>
-
-    <div class="fld">
-      <label>Packet Size (Bytes)</label>
-      <select id="add-pktsize" class="inp w100">
-        <option value="32" selected>32 B</option>
-        <option value="64">64 B</option>
-        <option value="512">512 B</option>
-        <option value="1472">1472 B (MTU)</option>
-      </select>
-    </div>
-
-    <button class="btn btn-cyan" id="add-btn" onclick="addNewSite()">
-      <i class="fa-solid fa-plus"></i> Add & Ping
-    </button>
-
-    <button class="btn btn-purple" onclick="openBulkModal()">
-      <i class="fa-solid fa-file-import"></i> Bulk Import
-    </button>
-
-    <button class="btn btn-dark" onclick="pingAllNow()">
-      <i class="fa-solid fa-rotate"></i> Ping All
-    </button>
-
-    <button class="btn btn-dark" onclick="clearAllSites()" style="margin-left:auto;">
-      <i class="fa-solid fa-trash"></i> Clear All
-    </button>
-  </section>
-
-  <!-- CONTROLS & SEARCH BAR -->
-  <section class="controls">
-    <div class="sw">
-      <i class="fa-solid fa-magnifying-glass"></i>
-      <input type="text" class="sinp" id="search-inp" placeholder="Search device name, IP, switch port..." oninput="render()" />
-    </div>
-
-    <div class="cr">
-      <select class="sel" id="sort-sel" onchange="render()">
-        <option value="status">Sort: Down First</option>
-        <option value="latency">Sort: Latency (High to Low)</option>
-        <option value="name">Sort: Device Name</option>
-        <option value="ip">Sort: IP Address</option>
-      </select>
-
-      <div class="pill" style="border-color:rgba(0,240,255,0.3); color:var(--cyan);">
-        <span id="site-count-badge">0 Devices Monitored</span>
-      </div>
-    </div>
-  </section>
-
-  <!-- LIVE ALARM FEED -->
-  <div class="alarm-feed">
-    <div class="af-head">
-      <span><i class="fa-solid fa-tower-broadcast"></i> Live Network Activity Feed</span>
-      <span style="cursor:pointer; color:var(--cyan);" onclick="document.getElementById('af-rows').innerHTML=''">Clear Feed</span>
-    </div>
-    <div class="af-list" id="af-rows">
-      <div class="af-row" style="color:var(--muted);"><i class="fa-solid fa-circle-info"></i> ArizLive Ready. Add any IP address above to begin real ICMP pinging.</div>
-    </div>
-  </div>
-
-  <!-- SITES & DEVICES GRID -->
-  <main class="grid-wrap">
-    <div class="sites-grid" id="sites-grid">
-      <!-- Dynamic Site Cards will render here -->
-    </div>
-  </main>
-
-  <!-- PUTTY & SWITCH CLI TERMINAL MODAL -->
-  <div class="modal-overlay" id="putty-modal">
-    <div class="modal-box">
-      <div class="mhead">
-        <div class="mtitle">
-          <i class="fa-solid fa-terminal" style="color:var(--green);"></i>
-          <span>ArizLive PuTTY & Switch Diagnostic Console</span>
+    <!-- ======== OVERVIEW ======== -->
+    <section class="view active" id="view-overview">
+      <div class="kpi-row" id="kpi-row">
+        <div class="kpi k-cyan">
+          <div class="kpi-label"><i class="fa-solid fa-server"></i> Total Devices</div>
+          <div class="kpi-value" id="kpi-total">0</div>
+          <div class="kpi-sub">Being monitored</div>
         </div>
-        <button class="mclose" onclick="closePuttyModal()"><i class="fa-solid fa-xmark"></i></button>
+        <div class="kpi k-green">
+          <div class="kpi-label"><i class="fa-solid fa-circle-check"></i> Online</div>
+          <div class="kpi-value" id="kpi-up">0</div>
+          <div class="kpi-sub">UP / Degraded</div>
+        </div>
+        <div class="kpi k-red">
+          <div class="kpi-label"><i class="fa-solid fa-circle-xmark"></i> Down</div>
+          <div class="kpi-value" id="kpi-down">0</div>
+          <div class="kpi-sub">Unreachable / Timeout</div>
+        </div>
+        <div class="kpi k-yellow">
+          <div class="kpi-label"><i class="fa-solid fa-triangle-exclamation"></i> Warning</div>
+          <div class="kpi-value" id="kpi-warn">0</div>
+          <div class="kpi-sub">High latency</div>
+        </div>
+        <div class="kpi k-muted">
+          <div class="kpi-label"><i class="fa-solid fa-question-circle"></i> Unknown</div>
+          <div class="kpi-value" id="kpi-unknown">0</div>
+          <div class="kpi-sub">Not yet checked</div>
+        </div>
+        <div class="kpi k-cyan">
+          <div class="kpi-label"><i class="fa-solid fa-gauge"></i> Avg Latency</div>
+          <div class="kpi-value" id="kpi-avg">—</div>
+          <div class="kpi-sub">ms round-trip</div>
+        </div>
       </div>
-      <div class="mbody">
-        <div style="display:flex; gap:0.6rem; align-items:flex-end; flex-wrap:wrap; background:rgba(0,0,0,0.4); padding:0.8rem; border-radius:10px; border:1px solid var(--border);">
-          <div class="fld">
-            <label>Switch / Target IP</label>
-            <input type="text" id="term-ip" class="inp w160" value="10.0.0.1" />
+
+      <!-- Add Device Quick Form -->
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-plus text-cyan"></i> Add Device to Monitor</div>
+        </div>
+        <div class="panel-body">
+          <div class="add-form">
+            <div class="fld"><label>Device Name</label><input type="text" id="add-name" class="inp w180" placeholder="Core-Router-01"></div>
+            <div class="fld"><label>IP Address</label><input type="text" id="add-ip" class="inp w150" placeholder="10.131.10.24" onkeydown="if(event.key==='Enter')addDevice()"></div>
+            <div class="fld"><label>Device Type</label>
+              <select id="add-type" class="inp w150">
+                <option>Router</option><option>Switch</option><option>Firewall</option>
+                <option>AP (Wi-Fi)</option><option>Server</option><option>Gateway</option>
+                <option>Controller</option><option>Unknown</option>
+              </select>
+            </div>
+            <div class="fld"><label>Location / Port</label><input type="text" id="add-loc" class="inp w150" placeholder="DC-Rack-A1"></div>
+            <div class="fld"><label>Interval (s)</label>
+              <select id="add-interval" class="inp w90">
+                <option value="2000">2s</option><option value="5000" selected>5s</option>
+                <option value="10000">10s</option><option value="30000">30s</option><option value="60000">60s</option>
+              </select>
+            </div>
+            <div class="fld"><label>Pkt Size</label>
+              <select id="add-pkt" class="inp w90">
+                <option value="32" selected>32B</option><option value="64">64B</option>
+                <option value="512">512B</option><option value="1472">1472B</option>
+              </select>
+            </div>
+            <div class="fld"><label>Local Agent</label>
+              <select id="add-agent" class="inp w150"><option value="">Cloud Ping (public IPs)</option></select>
+            </div>
+            <button class="btn btn-cyan" id="add-btn" onclick="addDevice()" disabled>
+              <i class="fa-solid fa-plus"></i> Add &amp; Monitor
+            </button>
           </div>
-          <div class="fld">
-            <label>Port</label>
-            <input type="number" id="term-port" class="inp w100" value="22" />
+        </div>
+      </div>
+
+      <!-- Live Alerts Feed + Chart row -->
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-head-left"><i class="fa-solid fa-bell text-red"></i> Live Alert Feed</div>
+            <button class="btn btn-ghost btn-xs" onclick="clearAlerts()">Clear</button>
           </div>
-          <div class="fld">
-            <label>Username</label>
-            <input type="text" id="term-user" class="inp w120" value="admin" />
+          <div class="alert-feed" id="alert-feed">
+            <div class="empty-state" style="padding:1.5rem;">
+              <i class="fa-solid fa-check-circle" style="color:var(--green);font-size:1.5rem;"></i>
+              <span class="text-muted" style="font-size:0.8rem;">No alerts. All is calm.</span>
+            </div>
           </div>
-          <div class="fld">
-            <label>Protocol</label>
-            <select id="term-proto" class="inp w100">
-              <option value="ssh" selected>SSH (22)</option>
-              <option value="telnet">Telnet (23)</option>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-head-left"><i class="fa-solid fa-chart-pie text-cyan"></i> Device Status</div>
+          </div>
+          <div class="panel-body">
+            <div class="chart-wrap" style="height:180px;">
+              <canvas id="status-pie"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== LIVE MONITORING ======== -->
+    <section class="view" id="view-monitoring">
+      <div class="panel panel-body-np">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-wave-square text-cyan"></i> Live Device Monitoring</div>
+          <div style="display:flex;gap:0.4rem;">
+            <button class="btn btn-ghost btn-sm" onclick="pingAllNow()"><i class="fa-solid fa-rotate"></i> Refresh All</button>
+            <button class="btn btn-red btn-sm" onclick="clearAll()"><i class="fa-solid fa-trash"></i> Clear All</button>
+          </div>
+        </div>
+        <div class="filter-bar">
+          <div class="search-wrap">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" class="search-inp" id="mon-search" placeholder="Search device, IP, type, location..." oninput="renderTable()">
+          </div>
+          <div class="filter-chip fc-all on" id="fc-all" onclick="setFilter('all')">All</div>
+          <div class="filter-chip fc-up"   id="fc-up"  onclick="setFilter('up')"><i class="fa-solid fa-circle" style="font-size:0.5rem"></i> Online</div>
+          <div class="filter-chip fc-down" id="fc-down" onclick="setFilter('down')"><i class="fa-solid fa-circle" style="font-size:0.5rem"></i> Down</div>
+          <div class="filter-chip fc-warn" id="fc-warn" onclick="setFilter('degraded')"><i class="fa-solid fa-circle" style="font-size:0.5rem"></i> Warning</div>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:0.4rem;">
+            <select class="sel" id="mon-sort" onchange="renderTable()">
+              <option value="status">Sort: Status First</option>
+              <option value="latency">Sort: Latency</option>
+              <option value="name">Sort: Name</option>
+              <option value="ip">Sort: IP</option>
             </select>
           </div>
-          <button class="btn btn-putty" onclick="launchPuTTYApp()">
-            <i class="fa-solid fa-rocket"></i> Launch Local PuTTY
-          </button>
-          <button class="btn btn-dark" onclick="copySSHCommand()">
-            <i class="fa-solid fa-copy"></i> Copy SSH Cmd
-          </button>
         </div>
+        <div style="overflow-x:auto;">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Device Name</th>
+                <th>IP Address</th>
+                <th>Type</th>
+                <th>Location</th>
+                <th>Status</th>
+                <th>Latency</th>
+                <th>Loss</th>
+                <th>Uptime %</th>
+                <th>Avg / Min / Max</th>
+                <th>Sparkline</th>
+                <th>Last Check</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="mon-tbody">
+              <tr><td colspan="12" class="empty-state"><i class="fa-solid fa-satellite-dish"></i><span>Add devices above to begin monitoring.</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
 
-        <div>
-          <label style="font-size:0.7rem; color:var(--muted); font-weight:700; text-transform:uppercase;">Quick Diagnostic Switch Checks:</label>
-          <div class="cmd-preset-grid" style="margin-top:0.4rem;">
-            <button class="cmd-btn" onclick="runSwitchCommand('show ip int brief')">⚡ show ip int brief</button>
-            <button class="cmd-btn" onclick="runSwitchCommand('show interfaces status')">🔌 show interfaces status</button>
-            <button class="cmd-btn" onclick="runSwitchCommand('show ip route')">🗺️ show ip route</button>
-            <button class="cmd-btn" onclick="runSwitchCommand('show logging | last 5')">📜 show logging</button>
-            <button class="cmd-btn" onclick="runTracerouteFromModal()">📍 Real Traceroute</button>
+    <!-- ======== DEVICES ======== -->
+    <section class="view" id="view-devices">
+      <div class="panel panel-body-np">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-server text-cyan"></i> Device Management</div>
+          <div style="display:flex;gap:0.4rem;">
+            <button class="btn btn-ghost btn-sm" onclick="exportCSV()"><i class="fa-solid fa-download"></i> Export CSV</button>
           </div>
         </div>
-
-        <div class="term-window" id="term-output">ArizLive Switch Diagnostic Terminal Ready.
-Select a quick check button above or type any command to query switch telemetry.</div>
-
-        <div style="display:flex; gap:0.5rem;">
-          <input type="text" id="term-cmd-inp" class="inp" style="flex:1;" placeholder="Enter switch command (e.g. show vlan brief, ping 10.0.0.1)..." onkeydown="if(event.key==='Enter') runCustomSwitchCmd()" />
-          <button class="btn btn-cyan" onclick="runCustomSwitchCmd()"><i class="fa-solid fa-play"></i> Run</button>
+        <div class="filter-bar">
+          <div class="search-wrap">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" class="search-inp" id="dev-search" placeholder="Search..." oninput="renderDevTable()">
+          </div>
+          <select class="sel" id="dev-type-filter" onchange="renderDevTable()">
+            <option value="">All Types</option>
+            <option>Router</option><option>Switch</option><option>Firewall</option>
+            <option>AP (Wi-Fi)</option><option>Server</option><option>Gateway</option>
+          </select>
         </div>
+        <div style="overflow-x:auto;">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Name</th>
+                <th>IP</th>
+                <th>Type</th>
+                <th>Location</th>
+                <th>Interval</th>
+                <th>Agent</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="dev-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== TOPOLOGY ======== -->
+    <section class="view" id="view-topology">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-diagram-project text-cyan"></i> Network Topology</div>
+          <div style="display:flex;gap:0.4rem;">
+            <button class="btn btn-ghost btn-sm" onclick="autoLayoutTopology()"><i class="fa-solid fa-wand-magic-sparkles"></i> Auto Layout</button>
+            <button class="btn btn-ghost btn-sm" onclick="saveTopology()"><i class="fa-solid fa-save"></i> Save</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <p class="text-muted fs-sm mb-sm">Drag nodes to arrange. Topology is auto-built from your monitored devices.</p>
+          <div class="topology-canvas" id="topo-canvas" style="min-height:500px;">
+            <svg id="topo-svg"></svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== ANALYTICS ======== -->
+    <section class="view" id="view-analytics">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-chart-line text-cyan"></i> Performance Analytics</div>
+          <div style="display:flex;gap:0.4rem;">
+            <select class="sel" id="chart-device" onchange="updateCharts()"></select>
+            <select class="sel" id="chart-range" onchange="updateCharts()">
+              <option value="15m">Last 15 min</option>
+              <option value="1h" selected>Last 1 hour</option>
+              <option value="24h">Last 24 hours</option>
+            </select>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;">
+            <div>
+              <div class="mb-sm fw700 text-cyan" style="font-size:0.8rem;">Real-Time Latency (ms)</div>
+              <div class="chart-wrap"><canvas id="chart-latency"></canvas></div>
+            </div>
+            <div>
+              <div class="mb-sm fw700 text-red" style="font-size:0.8rem;">Packet Loss (%)</div>
+              <div class="chart-wrap"><canvas id="chart-loss"></canvas></div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1rem;">
+            <div>
+              <div class="mb-sm fw700 text-green" style="font-size:0.8rem;">Device Uptime (%)</div>
+              <div class="chart-wrap"><canvas id="chart-uptime"></canvas></div>
+            </div>
+            <div>
+              <div class="mb-sm fw700 text-yellow" style="font-size:0.8rem;">Online vs Offline</div>
+              <div class="chart-wrap"><canvas id="chart-availability"></canvas></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== ALERTS ======== -->
+    <section class="view" id="view-alerts">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-bell text-red"></i> Alerts &amp; Events Log</div>
+          <div style="display:flex;gap:0.4rem;">
+            <button class="btn btn-ghost btn-sm" onclick="exportAlerts()"><i class="fa-solid fa-download"></i> Export</button>
+            <button class="btn btn-ghost btn-sm" onclick="clearAlerts()"><i class="fa-solid fa-trash"></i> Clear</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="tbl">
+            <thead>
+              <tr><th>Time</th><th>Type</th><th>Device</th><th>IP</th><th>Detail</th></tr>
+            </thead>
+            <tbody id="alerts-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== PING DIAGNOSTICS ======== -->
+    <section class="view" id="view-ping">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-crosshairs text-cyan"></i> Ping Diagnostics</div></div>
+        <div class="panel-body">
+          <div class="add-form mb-sm">
+            <div class="fld"><label>Target IP</label><input type="text" id="ping-ip" class="inp w180" placeholder="8.8.8.8" onkeydown="if(event.key==='Enter')runPingDiag()"></div>
+            <div class="fld"><label>Timeout (ms)</label><input type="number" id="ping-timeout" class="inp w90" value="2500"></div>
+            <div class="fld"><label>Packet Size</label><select id="ping-pkt" class="inp w90"><option value="32" selected>32B</option><option value="64">64B</option><option value="512">512B</option><option value="1472">1472B</option></select></div>
+            <button class="btn btn-cyan" onclick="runPingDiag()"><i class="fa-solid fa-play"></i> Ping</button>
+          </div>
+          <div class="ping-results" id="ping-output">NetworkN Ping Diagnostics Ready.
+Enter an IP and click Ping to perform a real ICMP check.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== TRACEROUTE ======== -->
+    <section class="view" id="view-traceroute">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-route text-cyan"></i> Traceroute</div></div>
+        <div class="panel-body">
+          <div class="add-form mb-sm">
+            <div class="fld"><label>Target IP</label><input type="text" id="tr-ip" class="inp w180" placeholder="8.8.8.8" onkeydown="if(event.key==='Enter')runTraceroute()"></div>
+            <button class="btn btn-cyan" onclick="runTraceroute()"><i class="fa-solid fa-play"></i> Trace</button>
+          </div>
+          <div class="ping-results" id="tr-output">NetworkN Traceroute Ready.
+Enter a target IP and click Trace.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== SSH TERMINAL ======== -->
+    <section class="view" id="view-terminal">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-terminal text-green"></i> SSH / Switch Terminal</div></div>
+        <div class="panel-body">
+          <div class="add-form mb-sm">
+            <div class="fld"><label>Target IP</label><input type="text" id="ssh-ip" class="inp w180" placeholder="10.131.10.24"></div>
+            <div class="fld"><label>Port</label><input type="number" id="ssh-port" class="inp w90" value="22"></div>
+            <div class="fld"><label>Username</label><input type="text" id="ssh-user" class="inp w120" value="admin"></div>
+            <div class="fld"><label>Protocol</label><select id="ssh-proto" class="inp w120"><option value="ssh">SSH (22)</option><option value="telnet">Telnet (23)</option></select></div>
+            <button class="btn btn-green" onclick="launchPuTTY()"><i class="fa-solid fa-rocket"></i> Launch PuTTY</button>
+            <button class="btn btn-ghost" onclick="copySSH()"><i class="fa-solid fa-copy"></i> Copy SSH Cmd</button>
+          </div>
+          <div style="margin-bottom:0.5rem;">
+            <div class="mb-sm" style="font-size:0.72rem;color:var(--muted);font-weight:600;text-transform:uppercase;">Quick Cisco Commands</div>
+            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;">
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show ip int brief')">show ip int brief</button>
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show interfaces status')">show interfaces status</button>
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show ip route')">show ip route</button>
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show vlan brief')">show vlan brief</button>
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show mac address-table')">show mac address-table</button>
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show lldp neighbors')">show lldp neighbors</button>
+              <button class="btn btn-ghost btn-sm" onclick="runSwCmd('show logging')">show logging</button>
+            </div>
+          </div>
+          <div class="terminal" id="ssh-output">NetworkN SSH Terminal
+NOTE: Real SSH execution requires the Local Agent on your office machine.
+Cloud-hosted sessions cannot directly SSH to private (10.x/192.168.x) IPs.
+
+Install the Local Agent → see the "Local Agent" section in the sidebar.
+Then SSH commands will be proxied securely through your office network.</div>
+          <div style="display:flex;gap:0.5rem;margin-top:0.5rem;">
+            <input type="text" id="ssh-cmd" class="inp" style="flex:1;" placeholder="Enter command... (requires Local Agent)" onkeydown="if(event.key==='Enter')runCustomCmd()">
+            <button class="btn btn-cyan" onclick="runCustomCmd()"><i class="fa-solid fa-play"></i> Run</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== LOCAL AGENT ======== -->
+    <section class="view" id="view-agent">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-robot text-indigo"></i> Local Monitoring Agent</div></div>
+        <div class="panel-body">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;">
+            <div>
+              <h3 style="font-size:0.9rem;font-weight:700;margin-bottom:0.75rem;color:var(--cyan);">Connected Agents</h3>
+              <div id="agent-list" style="display:flex;flex-direction:column;gap:0.5rem;">
+                <div class="text-muted fs-sm">No agents connected.</div>
+              </div>
+            </div>
+            <div>
+              <h3 style="font-size:0.9rem;font-weight:700;margin-bottom:0.75rem;color:var(--cyan);">Install Guide</h3>
+              <div class="install-box">
+                <p class="fs-sm text-muted" style="margin-bottom:0.75rem;">Run this on your <strong>office machine</strong> to monitor private IPs (10.x, 192.168.x):</p>
+                <div class="code-block"># 1. Install Node.js (v18+) on office machine
+# 2. Download agent.js from your GitHub repo
+# 3. Install dependency:
+npm install ws
+
+# 4. Run the agent (set your server URL):
+NETWORKN_SERVER=wss://networkn.onrender.com/ws \
+AGENT_SECRET=networkn-agent-secret-change-me \
+AGENT_LABEL="Office-Agent" \
+node agent.js</div>
+                <p class="fs-sm text-muted" style="margin-top:0.75rem;">The agent auto-registers, then receives device assignments from the dashboard. Set the same AGENT_SECRET in both the server and agent.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== REPORTS ======== -->
+    <section class="view" id="view-reports">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-file-chart-column text-cyan"></i> Reports</div></div>
+        <div class="panel-body">
+          <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:1rem;">
+            <button class="btn btn-ghost" onclick="exportCSV()"><i class="fa-solid fa-download"></i> Device Uptime CSV</button>
+            <button class="btn btn-ghost" onclick="exportAlerts()"><i class="fa-solid fa-download"></i> Alerts Log CSV</button>
+          </div>
+          <table class="tbl">
+            <thead><tr><th>Device</th><th>IP</th><th>Type</th><th>Checks</th><th>Uptime %</th><th>Avg Latency</th><th>Min</th><th>Max</th><th>Down Events</th></tr></thead>
+            <tbody id="report-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======== SETTINGS ======== -->
+    <section class="view" id="view-settings">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-gear text-cyan"></i> Settings</div></div>
+        <div class="panel-body" style="display:flex;flex-direction:column;gap:1.2rem;">
+          <div>
+            <div style="font-size:0.85rem;font-weight:700;margin-bottom:0.5rem;">Server Info</div>
+            <div class="ping-results" id="settings-info" style="min-height:40px;padding:0.6rem 0.8rem;"></div>
+          </div>
+          <div>
+            <div style="font-size:0.85rem;font-weight:700;margin-bottom:0.5rem;">Default Ping Settings</div>
+            <div class="add-form">
+              <div class="fld"><label>Default Interval (s)</label>
+                <select id="def-interval" class="inp w120">
+                  <option value="2000">2s</option><option value="5000" selected>5s</option><option value="10000">10s</option><option value="30000">30s</option>
+                </select>
+              </div>
+              <div class="fld"><label>Default Timeout (ms)</label>
+                <input type="number" id="def-timeout" class="inp w120" value="2500">
+              </div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:0.85rem;font-weight:700;margin-bottom:0.5rem;color:var(--red);">Danger Zone</div>
+            <button class="btn btn-red" onclick="clearAll()"><i class="fa-solid fa-trash"></i> Clear All Devices</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- ===== BULK IMPORT MODAL ===== -->
+<div class="modal-overlay" id="bulk-modal">
+  <div class="modal-box" style="max-width:520px;">
+    <div class="modal-head">
+      <div class="modal-title"><i class="fa-solid fa-file-import text-cyan"></i> Bulk Import Devices</div>
+      <button class="modal-close" onclick="closeBulk()"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;">
+        <p class="fs-sm text-muted">Format: <code style="font-family:var(--mono)">Name, IP, Type, Location</code></p>
+        <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+          <i class="fa-solid fa-upload"></i> Upload CSV
+          <input type="file" id="bulk-file" accept=".csv,.xlsx,.xls" style="display:none;" onchange="handleBulkFile(event)">
+        </label>
+      </div>
+      <textarea id="bulk-txt" class="inp" style="height:160px;width:100%;font-size:0.78rem;" placeholder="Core-Router, 10.131.1.1, Router, DC-Main
+Spine-SW-01, 10.131.10.24, Switch, DC-Rack-A
+HFCL-AP-01, 192.168.254.250, AP (Wi-Fi), Floor-2
+Firewall-01, 192.168.254.254, Firewall, DC-Main"></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+        <button class="btn btn-ghost" onclick="closeBulk()">Cancel</button>
+        <button class="btn btn-cyan" onclick="importBulk()"><i class="fa-solid fa-check"></i> Import &amp; Monitor</button>
       </div>
     </div>
   </div>
+</div>
 
-  <!-- BULK IMPORT MODAL -->
-  <div class="modal-overlay" id="bulk-modal">
-    <div class="modal-box" style="max-width:520px;">
-      <div class="mhead">
-        <div class="mtitle"><i class="fa-solid fa-file-import" style="color:var(--cyan);"></i> Bulk Import Devices & IPs</div>
-        <button class="mclose" onclick="document.getElementById('bulk-modal').classList.remove('open')"><i class="fa-solid fa-xmark"></i></button>
-      </div>
-      <div class="mbody">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem;">
-          <p style="font-size:0.8rem; color:var(--muted);">Format per line: <code>DeviceName, IPAddress, SwitchPort</code></p>
-          <label class="btn btn-dark btn-sm" style="cursor:pointer;">
-            <i class="fa-solid fa-upload"></i> Upload CSV/Excel
-            <input type="file" id="bulk-file" accept=".csv, .xlsx, .xls" style="display:none;" onchange="handleBulkFileUpload(event)">
-          </label>
-        </div>
-        <textarea id="bulk-txt" class="inp" style="height:150px; width:100%; font-size:0.8rem;" placeholder="Core-Router, 10.0.0.1, SW-Core
-Primary-WAN, 8.8.8.8, WAN-01
-Backup-WAN, 1.1.1.1, WAN-02
-Spine-Switch-02, 10.0.1.2, Gi0/2"></textarea>
-        <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
-          <button class="btn btn-dark" onclick="document.getElementById('bulk-modal').classList.remove('open')">Cancel</button>
-          <button class="btn btn-cyan" onclick="importBulk()"><i class="fa-solid fa-check"></i> Import & Ping</button>
-        </div>
-      </div>
-    </div>
-  </div>
+<!-- ===== TOAST BOX ===== -->
+<div class="toast-box" id="toast-box"></div>
 
-  <!-- TOAST CONTAINER -->
-  <div class="toast-box" id="toast-box"></div>
+<!-- ===== AUDIO ===== -->
+<audio id="snd-down" src="https://assets.mixkit.co/active_storage/sfx/2874/2874-preview.mp3" preload="auto"></audio>
+<audio id="snd-up"   src="https://assets.mixkit.co/active_storage/sfx/1435/1435-preview.mp3" preload="auto"></audio>
 
-  <!-- JAVASCRIPT LOGIC -->
-  <script>
-    let sessionId = getOrCreateTabSession();
-    let ws = null;
-    let wsConnected = false;
-    let sites = {};
-    let activeFilter = 'all';
-    let isMuted = false;
+<!-- ===== JAVASCRIPT ===== -->
+<script>
+// ============================================================
+// STATE
+// ============================================================
+let ws          = null;
+let wsOnline    = false;
+let devices     = {};      // id → device object
+let alerts      = [];      // alert history
+let agentList   = [];
+let activeView  = 'overview';
+let activeFilter = 'all';
+let isMuted      = false;
+let isCloud      = false;
 
-    function getOrCreateTabSession() {
-      let s = sessionStorage.getItem('arizlive_session_id');
-      if (!s) {
-        s = 'sess_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
-        sessionStorage.setItem('arizlive_session_id', s);
-      }
-      return s;
+// Analytics history (device id → array of {ts, latency, loss})
+let analyticsHistory = {};
+
+// Chart instances
+let pieChart, latencyChart, lossChart, uptimeChart, availChart;
+
+// ============================================================
+// WEBSOCKET
+// ============================================================
+function connect() {
+  try {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host  = location.host;
+    ws = new WebSocket(`${proto}//${host}/ws`);
+
+    ws.onopen = () => {
+      wsOnline = true;
+      setWsStatus(true);
+      document.getElementById('add-btn').disabled = false;
+      addAlertRow('info', 'NetworkN', '—', 'Connected to server. Real ICMP monitoring active.');
+    };
+
+    ws.onmessage = evt => {
+      try { handleMsg(JSON.parse(evt.data)); } catch(e) { console.error('WS parse error:', e); }
+    };
+
+    ws.onclose = () => {
+      wsOnline = false;
+      setWsStatus(false);
+      document.getElementById('add-btn').disabled = true;
+      setTimeout(connect, 3000);
+    };
+
+    ws.onerror = () => { wsOnline = false; setWsStatus(false); };
+
+  } catch(e) {
+    setTimeout(connect, 3000);
+  }
+}
+
+function wsSend(obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+function setWsStatus(online) {
+  const badge = document.getElementById('ws-badge');
+  const txt   = document.getElementById('ws-txt');
+  const dot   = document.getElementById('ws-dot');
+  if (online) {
+    badge.className = 'conn-status cs-live';
+    txt.textContent = 'LIVE — ICMP Active';
+    dot.style.background = 'var(--green)';
+    dot.style.boxShadow  = '0 0 8px var(--green)';
+    document.getElementById('ws-label').textContent = 'Live';
+  } else {
+    badge.className = 'conn-status cs-off';
+    txt.textContent = 'Reconnecting...';
+    dot.style.background = 'var(--red)';
+    dot.style.boxShadow  = '0 0 8px var(--red)';
+    document.getElementById('ws-label').textContent = 'Offline';
+  }
+}
+
+// ============================================================
+// MESSAGE HANDLER
+// ============================================================
+function handleMsg(msg) {
+  switch(msg.type) {
+    case 'INIT':
+      devices = {};
+      (msg.devices || []).forEach(d => { devices[d.id] = d; initHistory(d.id); });
+      agentList = msg.agents || [];
+      isCloud   = msg.isCloud || false;
+      refreshAll();
+      updateAgentUI();
+      updateSettingsInfo(msg);
+      break;
+
+    case 'DEVICE_ADDED':
+      devices[msg.device.id] = msg.device;
+      initHistory(msg.device.id);
+      refreshAll();
+      toast(`Added: ${msg.device.name} (${msg.device.ip})`, 'success');
+      break;
+
+    case 'DEVICE_REMOVED':
+      delete devices[msg.id];
+      delete analyticsHistory[msg.id];
+      refreshAll();
+      break;
+
+    case 'DEVICE_UPDATED':
+      devices[msg.device.id] = msg.device;
+      refreshAll();
+      break;
+
+    case 'DEVICE_UPDATE': {
+      const prev = devices[msg.device.id];
+      devices[msg.device.id] = msg.device;
+      appendHistory(msg.device);
+      checkAlertTransition(prev, msg.device);
+      renderTable();
+      renderDevTable();
+      updateKPIs();
+      updateChartData(msg.device);
+      break;
     }
 
-    function connectWS() {
-      try {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const host = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' ? 'localhost:3000' : window.location.host;
-        ws = new WebSocket(`${protocol}//${host}`);
-
-        ws.onopen = () => {
-          wsConnected = true;
-          setWsBadge(true);
-          document.getElementById('add-btn').disabled = false;
-          ws.send(JSON.stringify({ type: 'INIT_SESSION', sessionId }));
-          addActivityLog('✅ Connected to ArizLive Real-Ping Server (localhost:3000)', 'i');
-        };
-
-        ws.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            handleServerMessage(msg);
-          } catch (e) {
-            console.error('WS Parse Error:', e);
-          }
-        };
-
-        ws.onclose = () => {
-          wsConnected = false;
-          setWsBadge(false);
-          document.getElementById('add-btn').disabled = true;
-          setTimeout(connectWS, 2500);
-        };
-
-        ws.onerror = () => {
-          wsConnected = false;
-          setWsBadge(false);
-        };
-      } catch (e) {
-        setTimeout(connectWS, 2500);
-      }
-    }
-
-    function setWsBadge(online) {
-      const badge = document.getElementById('ws-badge');
-      const txt = document.getElementById('ws-txt');
-      if (online) {
-        badge.className = 'ws-badge online';
-        badge.innerHTML = '<span class="pd g"></span> <span>🔴 REAL ICMP PING — LIVE</span>';
-      } else {
-        badge.className = 'ws-badge';
-        badge.innerHTML = '<span class="pd r"></span> <span>Server Offline — Run node server.js</span>';
-      }
-    }
-
-    function handleServerMessage(msg) {
-      switch (msg.type) {
-        case 'INIT':
-          sites = {};
-          (msg.sites || []).forEach(s => { sites[s.id] = s; });
-          render();
-          break;
-
-        case 'SITE_ADDED':
-          sites[msg.site.id] = msg.site;
-          render();
-          break;
-
-        case 'SITE_REMOVED':
-          delete sites[msg.id];
-          render();
-          break;
-
-        case 'CLEARED':
-          sites = {};
-          render();
-          break;
-
-        case 'SITE_UPDATE':
-          const prev = sites[msg.site.id];
-          sites[msg.site.id] = msg.site;
-
-          if (prev) {
-            if (prev.status !== 'down' && msg.site.status === 'down') {
-              playAlertSound('down');
-              addActivityLog(`🚨 DOWN: ${msg.site.name} (${msg.site.ip}) — ICMP Timeout`, 'd');
-              showToast(`🚨 ${msg.site.name} (${msg.site.ip}) is DOWN!`, 'error');
-            } else if (prev.status === 'down' && msg.site.status !== 'down') {
-              playAlertSound('up');
-              addActivityLog(`✅ RESTORED: ${msg.site.name} (${msg.site.ip}) [Latency: ${msg.site.latency}ms]`, 'u');
-              showToast(`✅ ${msg.site.name} is back ONLINE (${msg.site.latency}ms)`, 'success');
-            }
-          }
-
-          updateCardUI(msg.site);
-          updateCounts();
-          break;
-
-        case 'BULK_ADDED':
-          (msg.sites || []).forEach(s => { sites[s.id] = s; });
-          render();
-          break;
-      }
-    }
-
-    function addNewSite() {
-      const name = document.getElementById('add-name').value.trim();
-      const ip = document.getElementById('add-ip').value.trim();
-      const sw = document.getElementById('add-sw').value.trim() || 'SW-P1';
-      const packetSize = parseInt(document.getElementById('add-pktsize').value, 10) || 32;
-
-      if (!ip) {
-        showToast('Please enter an IP address or hostname!', 'error');
-        return;
-      }
-
-      if (ws && ws.readyState === 1) {
-        ws.send(JSON.stringify({
-          type: 'ADD_SITE',
-          sessionId,
-          payload: { name: name || ip, ip, sw, packetSize, timeout: 2500, interval: 4000 }
-        }));
-        document.getElementById('add-name').value = '';
-        document.getElementById('add-ip').value = '';
-        showToast(`Added ${name || ip} to monitoring!`, 'success');
-      } else {
-        showToast('Server is offline. Start node server.js', 'error');
-      }
-    }
-
-    function removeSite(id) {
-      if (confirm('Remove this device from monitoring?')) {
-        if (ws && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'REMOVE_SITE', sessionId, id }));
-        }
-      }
-    }
-
-    function pingSiteNow(id) {
-      if (ws && ws.readyState === 1) {
-        ws.send(JSON.stringify({ type: 'PING_NOW', sessionId, id }));
-        showToast('Ping sent...', 'info');
-      }
-    }
-
-    function pingAllNow() {
-      if (ws && ws.readyState === 1) {
-        ws.send(JSON.stringify({ type: 'PING_NOW', sessionId, id: 'all' }));
-        showToast('Pinging all devices...', 'info');
-      }
-    }
-
-    function clearAllSites() {
-      if (confirm('Clear all devices in this tab?')) {
-        if (ws && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'CLEAR_ALL', sessionId }));
-        }
-      }
-    }
-
-    function render() {
-      const grid = document.getElementById('sites-grid');
-      const search = (document.getElementById('search-inp').value || '').toLowerCase();
-      const sortSel = document.getElementById('sort-sel').value;
-
-      let list = Object.values(sites);
-
-      list = list.filter(s => {
-        const matchSearch = (s.name || '').toLowerCase().includes(search) ||
-                            (s.ip || '').toLowerCase().includes(search) ||
-                            (s.sw || '').toLowerCase().includes(search);
-        if (!matchSearch) return false;
-
-        if (activeFilter === 'up') return s.status === 'up' || s.status === 'yellow';
-        if (activeFilter === 'down') return s.status === 'down';
-        return true;
-      });
-
-      if (sortSel === 'status') {
-        list.sort((a, b) => {
-          if (a.status === 'down' && b.status !== 'down') return -1;
-          if (b.status === 'down' && a.status !== 'down') return 1;
-          return 0;
-        });
-      } else if (sortSel === 'latency') {
-        list.sort((a, b) => (b.latency || 0) - (a.latency || 0));
-      } else if (sortSel === 'name') {
-        list.sort((a, b) => a.name.localeCompare(b.name));
-      } else if (sortSel === 'ip') {
-        list.sort((a, b) => a.ip.localeCompare(b.ip));
-      }
-
-      if (list.length === 0) {
-        grid.innerHTML = `
-          <div class="empty-state">
-            <div class="empty-icon"><i class="fa-solid fa-satellite-dish"></i></div>
-            <h3 style="font-size:1.25rem; font-weight:800; margin-bottom:0.4rem;">New Clean Ping Session</h3>
-            <p style="font-size:0.88rem; color:var(--muted); max-width:400px; line-height:1.5;">
-              Add your target IP addresses, switches, or servers in the top bar to start live ICMP ping monitoring and PuTTY switch diagnostics.
-            </p>
-          </div>
-        `;
-        updateCounts();
-        return;
-      }
-
-      grid.innerHTML = list.map(site => renderSiteCard(site)).join('');
-      updateCounts();
-    }
-
-    function renderSiteCard(site) {
-      const isDown = site.status === 'down';
-      const isYellow = site.status === 'yellow';
-      const isUp = site.status === 'up';
-
-      let statusClass = 's-pend';
-      let badgeHtml = '<span class="sbadge sb-pd"><i class="fa-solid fa-clock"></i> PENDING</span>';
-
-      if (isDown) {
-        statusClass = 's-down';
-        badgeHtml = '<span class="sbadge sb-dn"><i class="fa-solid fa-circle-xmark"></i> DOWN</span>';
-      } else if (isYellow) {
-        statusClass = 's-yel';
-        badgeHtml = `<span class="sbadge sb-yl"><i class="fa-solid fa-triangle-exclamation"></i> ${site.latency} ms</span>`;
-      } else if (isUp) {
-        statusClass = 's-up';
-        badgeHtml = `<span class="sbadge sb-up"><i class="fa-solid fa-circle-check"></i> ${site.latency} ms</span>`;
-      }
-
-      const history = site.history && site.history.length ? site.history : [0];
-      const maxLat = Math.max(...history, 100);
-      const sparkHtml = history.map(h => {
-        const pct = Math.max(10, Math.min(100, Math.round((h / maxLat) * 100)));
-        const cls = h === 0 ? 'spark-bar dn' : h > 200 ? 'spark-bar hi' : 'spark-bar';
-        return `<div class="${cls}" style="height:${pct}%;"></div>`;
-      }).join('');
-
-      return `
-        <div class="site-card ${statusClass}" id="card-${site.id}">
-          <div class="ct">
-            <div class="cn-wrap">
-              <div class="cn" title="${site.name}">${site.name}</div>
-              <div class="csw"><i class="fa-solid fa-ethernet"></i> ${site.sw || 'Switch'}</div>
-              <div class="cip">${site.ip}</div>
-            </div>
-            ${badgeHtml}
-          </div>
-
-          <div class="c-stats">
-            <div class="stat-item">
-              <span class="stat-lbl">Latency</span>
-              <span class="stat-val" style="color:${isDown ? 'var(--red)' : 'var(--cyan)'}">${site.latency !== null ? site.latency + 'ms' : 'TIMEOUT'}</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-lbl">Avg / Min</span>
-              <span class="stat-val">${site.avgLatency || 0} / ${site.minLatency || 0}ms</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-lbl">Loss / Jitter</span>
-              <span class="stat-val" style="color:${site.loss > 0 ? 'var(--red)' : 'var(--green)'}">${site.loss || 0}% / ${site.jitter || 0}ms</span>
-            </div>
-          </div>
-
-          <div class="sparkline-wrap" title="Real-time Latency History">
-            ${sparkHtml}
-          </div>
-
-          ${isDown && site.downSince ? `
-            <div class="dt-badge">
-              <i class="fa-solid fa-stopwatch"></i> Down For: ${formatDownTime(site.downSince)}
-            </div>
-          ` : ''}
-
-          <div class="card-actions">
-            <div class="ca-left">
-              <button class="btn btn-putty btn-sm" onclick="openPuttyModal('${site.name}', '${site.ip}', '${site.sw}')" title="PuTTY / SSH Console">
-                <i class="fa-solid fa-terminal"></i> PuTTY
-              </button>
-              <button class="btn btn-dark btn-sm" onclick="pingSiteNow(${site.id})" title="Ping Now">
-                <i class="fa-solid fa-rotate"></i>
-              </button>
-            </div>
-
-            <div class="ca-right">
-              <button class="btn btn-dark btn-sm" onclick="runTracerouteForCard('${site.ip}')" title="Traceroute">
-                <i class="fa-solid fa-route"></i>
-              </button>
-              <button class="btn btn-dark btn-sm" onclick="removeSite(${site.id})" title="Delete" style="color:var(--red);">
-                <i class="fa-solid fa-trash"></i>
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function updateCardUI(site) {
-      const el = document.getElementById(`card-${site.id}`);
-      if (el) {
-        const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = renderSiteCard(site);
-        el.replaceWith(tempDiv.firstElementChild);
-      } else {
-        render();
-      }
-    }
-
-    function updateCounts() {
-      const list = Object.values(sites);
-      const upCnt = list.filter(s => s.status === 'up' || s.status === 'yellow').length;
-      const downCnt = list.filter(s => s.status === 'down').length;
-
-      document.getElementById('cnt-up').textContent = upCnt;
-      document.getElementById('cnt-down').textContent = downCnt;
-      document.getElementById('site-count-badge').textContent = `${list.length} Devices Monitored`;
-    }
-
-    function setFilter(f) {
-      activeFilter = activeFilter === f ? 'all' : f;
-      document.getElementById('pill-up').classList.toggle('active', activeFilter === 'up');
-      document.getElementById('pill-down').classList.toggle('active', activeFilter === 'down');
-      render();
-    }
-
-    function formatDownTime(since) {
-      if (!since) return '0s';
-      const sec = Math.floor((Date.now() - since) / 1000);
-      if (sec < 60) return `${sec}s`;
-      const min = Math.floor(sec / 60);
-      const remSec = sec % 60;
-      if (min < 60) return `${min}m ${remSec}s`;
-      const hrs = Math.floor(min / 60);
-      return `${hrs}h ${min % 60}m`;
-    }
-
-    function openPuttyModal(name, ip, sw) {
-      if (ip) document.getElementById('term-ip').value = ip;
-      document.getElementById('term-output').textContent = `ArizLive Switch CLI Terminal Ready for [${name || 'Switch'}] (${ip || '10.0.0.1'})...\nReady for diagnostic commands.`;
-      document.getElementById('putty-modal').classList.add('open');
-    }
-
-    function closePuttyModal() {
-      document.getElementById('putty-modal').classList.remove('open');
-    }
-
-    async function launchPuTTYApp() {
-      const ip = document.getElementById('term-ip').value.trim();
-      const port = document.getElementById('term-port').value.trim() || 22;
-      const user = document.getElementById('term-user').value.trim() || 'admin';
-      const protocol = document.getElementById('term-proto').value;
-
-      showToast(`Launching PuTTY / SSH console for ${ip}...`, 'info');
-
-      try {
-        const res = await fetch('/api/launch-putty', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ip, port, user, protocol })
-        });
-        const data = await res.json();
-        if (data.success) {
-          showToast(data.message || 'PuTTY window opened!', 'success');
-          appendTermLog(`\n[SUCCESS] ${data.message} (Method: ${data.method})`);
-        } else {
-          showToast('Could not auto-launch. Command copied to clipboard!', 'error');
-          navigator.clipboard.writeText(data.cmd || `ssh ${user}@${ip}`);
-          appendTermLog(`\n[MANUAL] Run in terminal: ${data.cmd}`);
-        }
-      } catch (e) {
-        showToast('Error communicating with backend', 'error');
-      }
-    }
-
-    function copySSHCommand() {
-      const ip = document.getElementById('term-ip').value.trim();
-      const port = document.getElementById('term-port').value.trim() || 22;
-      const user = document.getElementById('term-user').value.trim() || 'admin';
-      const cmd = `ssh -p ${port} ${user}@${ip}`;
-      navigator.clipboard.writeText(cmd);
-      showToast(`Copied: ${cmd}`, 'success');
-    }
-
-    async function runSwitchCommand(cmd) {
-      const ip = document.getElementById('term-ip').value.trim();
-      appendTermLog(`\n> ${cmd} (Running on ${ip})...`);
-
-      try {
-        const res = await fetch('/api/switch-cmd', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ip, switchName: 'CORE-SW', cmd })
-        });
-        const data = await res.json();
-        appendTermLog(`\n${data.output}\n`);
-      } catch (e) {
-        appendTermLog(`\n[ERROR] Command failed: ${e.message}`);
-      }
-    }
-
-    function runCustomSwitchCmd() {
-      const inp = document.getElementById('term-cmd-inp');
-      const cmd = inp.value.trim();
-      if (!cmd) return;
-      inp.value = '';
-      runSwitchCommand(cmd);
-    }
-
-    async function runTracerouteFromModal() {
-      const ip = document.getElementById('term-ip').value.trim();
-      runTracerouteForCard(ip);
-    }
-
-    async function runTracerouteForCard(ip) {
-      openPuttyModal('Traceroute Host', ip, 'Router');
-      appendTermLog(`\n📍 Executing Real Traceroute to ${ip} (Max 15 hops)... Please wait ~5-10s...\n`);
-
-      try {
-        const res = await fetch('/api/traceroute', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ip })
-        });
-        const data = await res.json();
-        appendTermLog(`\n=== Traceroute Output ===\n${data.output}\n`);
-      } catch (e) {
-        appendTermLog(`\n[ERROR] Traceroute failed: ${e.message}`);
-      }
-    }
-
-    function appendTermLog(text) {
-      const term = document.getElementById('term-output');
-      term.textContent += text;
-      term.scrollTop = term.scrollHeight;
-    }
-
-    function openBulkModal() {
-      document.getElementById('bulk-modal').classList.add('open');
-    }
-
-    function importBulk() {
-      const text = document.getElementById('bulk-txt').value.trim();
-      if (!text) return;
-
-      const lines = text.split('\n');
-      const newSites = [];
-
-      lines.forEach(line => {
-        const parts = line.split(',').map(s => s.trim());
-        if (parts.length >= 2) {
-          newSites.push({
-            name: parts[0],
-            ip: parts[1],
-            sw: parts[2] || 'SW-P1',
-            timeout: 2500,
-            interval: 4000
-          });
-        }
-      });
-
-      if (newSites.length > 0 && ws && ws.readyState === 1) {
-        ws.send(JSON.stringify({ type: 'BULK_ADD', sessionId, sites: newSites }));
-        document.getElementById('bulk-modal').classList.remove('open');
-        showToast(`Imported ${newSites.length} devices!`, 'success');
-      }
-    }
-
-    function handleBulkFileUpload(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        try {
-          const data = new Uint8Array(e.target.result);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const firstSheetName = workbook.SheetNames[0];
-          const worksheet = workbook.Sheets[firstSheetName];
-          const json = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-          
-          let parsedLines = [];
-          for (let i = 0; i < json.length; i++) {
-            const row = json[i];
-            if (row.length === 0) continue;
-            // Assuming order: Name, IP, Switch/Port
-            let name = row[0] || '';
-            let ip = row[1] || '';
-            let sw = row[2] || '';
-
-            // If IP is empty but Name looks like an IP, use it
-            if (!ip && String(name).match(/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)) {
-              ip = name;
-              name = 'Device';
-            }
-
-            if (ip) {
-              parsedLines.push(`${name}, ${ip}, ${sw}`);
-            }
-          }
-          
-          if (parsedLines.length > 0) {
-            const txt = document.getElementById('bulk-txt');
-            const currentVal = txt.value.trim();
-            txt.value = (currentVal ? currentVal + '\\n' : '') + parsedLines.join('\\n');
-            showToast(`Parsed ${parsedLines.length} rows from file. You can now edit them or click Import.`, 'success');
-          } else {
-            showToast('No valid rows found in file.', 'error');
-          }
-        } catch (error) {
-          console.error('File parsing error:', error);
-          showToast('Failed to parse file. Make sure it is a valid CSV or Excel file.', 'error');
-        }
-        // Reset file input so same file can be selected again
-        event.target.value = '';
-      };
-      
-      reader.onerror = function() {
-        showToast('Error reading file', 'error');
-      };
-      
-      reader.readAsArrayBuffer(file);
-    }
-
-    function addActivityLog(msg, type) {
-      const container = document.getElementById('af-rows');
-      const row = document.createElement('div');
-      row.className = 'af-row';
-      const time = new Date().toLocaleTimeString();
-      const color = type === 'd' ? 'var(--red)' : type === 'u' ? 'var(--green)' : 'var(--cyan)';
-      row.innerHTML = `<span style="color:var(--dim);">[${time}]</span> <span style="color:${color};">${msg}</span>`;
-      container.prepend(row);
-    }
-
-    function playAlertSound(type) {
-      if (isMuted) return;
-      try {
-        const audio = document.getElementById(type === 'down' ? 'snd-down' : 'snd-up');
-        if (audio) {
-          audio.currentTime = 0;
-          audio.play().catch(() => {});
-        }
-      } catch (e) {}
-    }
-
-    function toggleMute() {
-      isMuted = !isMuted;
-      const icon = document.getElementById('mute-icon');
-      icon.className = isMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
-      showToast(isMuted ? 'Audio alerts muted' : 'Audio alerts enabled', 'info');
-    }
-
-    function showToast(msg, type = 'info') {
-      const box = document.getElementById('toast-box');
-      const toast = document.createElement('div');
-      toast.className = 'toast';
-      const icon = type === 'error' ? 'fa-triangle-exclamation' : type === 'success' ? 'fa-circle-check' : 'fa-info-circle';
-      const color = type === 'error' ? 'var(--red)' : type === 'success' ? 'var(--green)' : 'var(--cyan)';
-      toast.innerHTML = `<i class="fa-solid ${icon}" style="color:${color};"></i> <span>${msg}</span>`;
-      box.appendChild(toast);
-      setTimeout(() => {
-        toast.style.opacity = '0';
-        setTimeout(() => toast.remove(), 300);
-      }, 3500);
-    }
-
-    window.addEventListener('DOMContentLoaded', () => {
-      connectWS();
+    case 'BULK_ADDED':
+      (msg.devices || []).forEach(d => { devices[d.id] = d; initHistory(d.id); });
+      refreshAll();
+      toast(`Imported ${msg.devices.length} devices!`, 'success');
+      break;
+
+    case 'ALL_CLEARED':
+      devices = {};
+      analyticsHistory = {};
+      refreshAll();
+      break;
+
+    case 'ALERT':
+      processServerAlert(msg.alert);
+      break;
+
+    case 'AGENT_STATUS':
+      agentList = msg.agents || [];
+      updateAgentUI();
+      updateAgentSelect();
+      document.getElementById('sb-agent-cnt').textContent = agentList.filter(a => a.online).length;
+      break;
+  }
+}
+
+// ============================================================
+// DEVICE OPERATIONS
+// ============================================================
+function addDevice() {
+  const name     = document.getElementById('add-name').value.trim();
+  const ip       = document.getElementById('add-ip').value.trim();
+  const type     = document.getElementById('add-type').value;
+  const location = document.getElementById('add-loc').value.trim();
+  const interval = parseInt(document.getElementById('add-interval').value, 10);
+  const packetSize = parseInt(document.getElementById('add-pkt').value, 10);
+  const agentId  = document.getElementById('add-agent').value || null;
+
+  if (!ip) { toast('Enter an IP address.', 'error'); return; }
+
+  wsSend({ type: 'ADD_DEVICE', payload: { name: name || ip, ip, type, location, interval, packetSize, agentId } });
+  document.getElementById('add-name').value = '';
+  document.getElementById('add-ip').value   = '';
+  document.getElementById('add-loc').value  = '';
+}
+
+function removeDevice(id) {
+  if (!confirm('Remove this device from monitoring?')) return;
+  wsSend({ type: 'REMOVE_DEVICE', id });
+}
+
+function pingNow(id) {
+  wsSend({ type: 'PING_NOW', id });
+}
+
+function pingAllNow() {
+  wsSend({ type: 'PING_NOW', id: 'all' });
+  toast('Pinging all devices...', 'info');
+}
+
+function clearAll() {
+  if (!confirm('Remove ALL devices from monitoring?')) return;
+  wsSend({ type: 'CLEAR_ALL' });
+}
+
+// ============================================================
+// RENDERING
+// ============================================================
+function refreshAll() {
+  updateKPIs();
+  renderTable();
+  renderDevTable();
+  renderTopology();
+  renderReport();
+  updateCharts();
+  updateAgentSelect();
+}
+
+function updateKPIs() {
+  const list    = Object.values(devices);
+  const up      = list.filter(d => d.status === 'up').length;
+  const down    = list.filter(d => ['down','timeout','unreachable'].includes(d.status)).length;
+  const warn    = list.filter(d => d.status === 'degraded').length;
+  const unknown = list.filter(d => ['unknown','agent_required'].includes(d.status)).length;
+  const lats    = list.filter(d => d.latency).map(d => d.latency);
+  const avg     = lats.length ? Math.round(lats.reduce((a,b)=>a+b,0)/lats.length) : null;
+
+  document.getElementById('kpi-total').textContent   = list.length;
+  document.getElementById('kpi-up').textContent      = up;
+  document.getElementById('kpi-down').textContent    = down;
+  document.getElementById('kpi-warn').textContent    = warn;
+  document.getElementById('kpi-unknown').textContent = unknown;
+  document.getElementById('kpi-avg').textContent     = avg ? avg + 'ms' : '—';
+
+  document.getElementById('sb-down-cnt').textContent = down;
+  document.getElementById('sb-dev-cnt').textContent  = list.length;
+
+  updatePieChart(up, down, warn, unknown);
+}
+
+function renderTable() {
+  const tbody  = document.getElementById('mon-tbody');
+  const search = (document.getElementById('mon-search')?.value || '').toLowerCase();
+  const sort   = document.getElementById('mon-sort')?.value || 'status';
+
+  let list = Object.values(devices);
+
+  list = list.filter(d => {
+    const m = `${d.name} ${d.ip} ${d.type} ${d.location}`.toLowerCase().includes(search);
+    if (!m) return false;
+    if (activeFilter === 'up')       return d.status === 'up' || d.status === 'degraded';
+    if (activeFilter === 'down')     return ['down','timeout','unreachable'].includes(d.status);
+    if (activeFilter === 'degraded') return d.status === 'degraded';
+    return true;
+  });
+
+  if (sort === 'status') {
+    list.sort((a,b) => {
+      const rank = s => (['down','timeout','unreachable'].includes(s) ? 0 : s === 'degraded' ? 1 : s === 'up' ? 2 : 3);
+      return rank(a.status) - rank(b.status);
     });
-  </script>
+  } else if (sort === 'latency') {
+    list.sort((a,b) => (b.latency || 0) - (a.latency || 0));
+  } else if (sort === 'name') {
+    list.sort((a,b) => a.name.localeCompare(b.name));
+  } else if (sort === 'ip') {
+    list.sort((a,b) => a.ip.localeCompare(b.ip));
+  }
+
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="12"><div class="empty-state"><i class="fa-solid fa-satellite-dish"></i><span>No devices match your filter.</span></div></td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = list.map(d => {
+    const spark = buildSparkline(d.history || []);
+    const badgeCls = statusBadge(d.status);
+    const latTxt   = d.latency !== null ? d.latency + 'ms' : (d.status === 'unknown' ? '—' : 'TIMEOUT');
+    const lastTxt  = d.lastCheck ? new Date(d.lastCheck).toLocaleTimeString() : '—';
+    return `<tr>
+      <td class="fw700">${d.name}</td>
+      <td class="text-mono text-cyan" style="font-size:0.78rem;">${d.ip}</td>
+      <td class="text-muted">${d.type || '—'}</td>
+      <td class="text-muted">${d.location || '—'}</td>
+      <td>${badgeCls}</td>
+      <td class="text-mono" style="color:${latColor(d.latency,d.status)};font-size:0.8rem;">${latTxt}</td>
+      <td class="text-mono" style="color:${d.loss > 0 ? 'var(--red)' : 'var(--green)'};font-size:0.78rem;">${d.loss ?? 0}%</td>
+      <td class="text-mono" style="font-size:0.78rem;">${d.uptime !== null ? d.uptime + '%' : '—'}</td>
+      <td class="text-mono" style="font-size:0.72rem;color:var(--muted);">${d.avgLatency||'—'}/${d.minLatency||'—'}/${d.maxLatency||'—'}ms</td>
+      <td>${spark}</td>
+      <td class="text-mono text-muted" style="font-size:0.72rem;">${lastTxt}</td>
+      <td>
+        <div class="row-actions">
+          <button class="btn btn-ghost btn-xs" onclick="pingNow(${d.id})" title="Ping Now"><i class="fa-solid fa-rotate"></i></button>
+          <button class="btn btn-ghost btn-xs" onclick="openSSHFor('${d.ip}')" title="SSH Terminal"><i class="fa-solid fa-terminal"></i></button>
+          <button class="btn btn-ghost btn-xs" onclick="openTraceFor('${d.ip}')" title="Traceroute"><i class="fa-solid fa-route"></i></button>
+          <button class="btn btn-xs" style="background:rgba(239,68,68,0.1);color:var(--red);" onclick="removeDevice(${d.id})" title="Remove"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderDevTable() {
+  const tbody   = document.getElementById('dev-tbody');
+  const search  = (document.getElementById('dev-search')?.value || '').toLowerCase();
+  const typeF   = document.getElementById('dev-type-filter')?.value || '';
+  let list = Object.values(devices).filter(d => {
+    const m = `${d.name} ${d.ip} ${d.location}`.toLowerCase().includes(search);
+    return m && (!typeF || d.type === typeF);
+  });
+
+  tbody.innerHTML = list.map((d,i) => `<tr>
+    <td class="text-muted">${i+1}</td>
+    <td class="fw700">${d.name}</td>
+    <td class="text-mono text-cyan">${d.ip}</td>
+    <td>${d.type||'—'}</td>
+    <td class="text-muted">${d.location||'—'}</td>
+    <td class="text-mono">${(d.interval/1000)||5}s</td>
+    <td class="text-muted">${d.agentId || 'Cloud'}</td>
+    <td>${statusBadge(d.status)}</td>
+    <td>
+      <div class="row-actions">
+        <button class="btn btn-ghost btn-xs" onclick="pingNow(${d.id})"><i class="fa-solid fa-rotate"></i></button>
+        <button class="btn btn-xs" style="background:rgba(239,68,68,0.1);color:var(--red);" onclick="removeDevice(${d.id})"><i class="fa-solid fa-trash"></i></button>
+      </div>
+    </td>
+  </tr>`).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-server"></i><span>No devices.</span></div></td></tr>`;
+}
+
+function renderReport() {
+  const tbody = document.getElementById('report-tbody');
+  const list  = Object.values(devices);
+  tbody.innerHTML = list.map(d => `<tr>
+    <td class="fw700">${d.name}</td>
+    <td class="text-mono">${d.ip}</td>
+    <td>${d.type||'—'}</td>
+    <td class="text-mono">${d.checks||0}</td>
+    <td class="text-mono" style="color:${d.uptime>=99?'var(--green)':d.uptime>=90?'var(--yellow)':'var(--red)'}">${d.uptime!==null?d.uptime+'%':'—'}</td>
+    <td class="text-mono">${d.avgLatency||'—'}ms</td>
+    <td class="text-mono">${d.minLatency||'—'}ms</td>
+    <td class="text-mono">${d.maxLatency||'—'}ms</td>
+    <td class="text-mono">${d.downSince?'1':'0'}</td>
+  </tr>`).join('') || `<tr><td colspan="9" class="empty-state">No data yet.</td></tr>`;
+}
+
+// ============================================================
+// STATUS BADGE HELPERS
+// ============================================================
+function statusBadge(status) {
+  const map = {
+    'up':             `<span class="badge b-up"><i class="fa-solid fa-circle" style="font-size:0.45rem"></i> UP</span>`,
+    'degraded':       `<span class="badge b-degraded"><i class="fa-solid fa-triangle-exclamation"></i> DEGRADED</span>`,
+    'down':           `<span class="badge b-down"><i class="fa-solid fa-circle-xmark"></i> DOWN</span>`,
+    'timeout':        `<span class="badge b-timeout"><i class="fa-solid fa-clock"></i> TIMEOUT</span>`,
+    'unreachable':    `<span class="badge b-unreachable"><i class="fa-solid fa-ban"></i> UNREACH</span>`,
+    'unknown':        `<span class="badge b-unknown"><i class="fa-solid fa-question"></i> UNKNOWN</span>`,
+    'agent_required': `<span class="badge b-agent"><i class="fa-solid fa-robot"></i> AGENT REQ</span>`,
+  };
+  return map[status] || `<span class="badge b-unknown">—</span>`;
+}
+
+function latColor(lat, status) {
+  if (!lat) return 'var(--muted)';
+  if (lat > 300) return 'var(--red)';
+  if (lat > 150) return 'var(--yellow)';
+  return 'var(--green)';
+}
+
+function buildSparkline(history) {
+  if (!history || !history.length) return '<div class="spark"><div class="sp-b sp-null" style="height:30%;"></div></div>';
+  const valid = history.filter(h => h !== null);
+  const max   = valid.length ? Math.max(...valid, 1) : 1;
+  return `<div class="spark">${history.slice(-12).map(h => {
+    if (h === null) return `<div class="sp-b sp-null" style="height:10%;"></div>`;
+    const pct = Math.max(10, Math.round((h/max)*100));
+    const cls = h > 300 ? 'sp-b sp-hi' : 'sp-b';
+    return `<div class="${cls}" style="height:${pct}%;"></div>`;
+  }).join('')}</div>`;
+}
+
+// ============================================================
+// FILTERS
+// ============================================================
+function setFilter(f) {
+  activeFilter = activeFilter === f ? 'all' : f;
+  ['all','up','down','degraded'].forEach(x => {
+    const el = document.getElementById(`fc-${x === 'all' ? 'all' : x === 'degraded' ? 'warn' : x}`);
+    if (el) el.classList.toggle('on', activeFilter === x || (x === 'all' && activeFilter === 'all'));
+  });
+  renderTable();
+}
+
+// ============================================================
+// ALERTS
+// ============================================================
+function checkAlertTransition(prev, next) {
+  if (!prev) return;
+  const wasDown = ['down','timeout','unreachable'].includes(prev.status);
+  const isDown  = ['down','timeout','unreachable'].includes(next.status);
+
+  if (!wasDown && isDown) {
+    addAlertRow('down', next.name, next.ip, `Device is DOWN — ${next.reason || 'No ICMP reply'}`);
+    playSound('down');
+    toast(`🚨 ${next.name} (${next.ip}) is DOWN!`, 'error');
+    document.getElementById('sb-alert-cnt').style.display = '';
+  } else if (wasDown && !isDown) {
+    addAlertRow('up', next.name, next.ip, `Device RECOVERED — Latency: ${next.latency}ms`);
+    playSound('up');
+    toast(`✅ ${next.name} is back ONLINE (${next.latency}ms)`, 'success');
+  }
+
+  if (next.latency && next.latency > 300 && prev.latency <= 300) {
+    addAlertRow('warn', next.name, next.ip, `High latency: ${next.latency}ms`);
+  }
+}
+
+function processServerAlert(alert) {
+  if (alert.kind === 'DOWN')       addAlertRow('down', alert.device?.name, alert.device?.ip, 'Device DOWN (server-detected)');
+  if (alert.kind === 'RECOVERED')  addAlertRow('up',   alert.device?.name, alert.device?.ip, 'Device RECOVERED');
+  if (alert.kind === 'HIGH_LATENCY') addAlertRow('warn', alert.device?.name, alert.device?.ip, `High latency: ${alert.latency}ms`);
+}
+
+function addAlertRow(type, name, ip, msg) {
+  const ts = new Date().toLocaleTimeString();
+  const alert = { ts, type, name, ip, msg };
+  alerts.unshift(alert);
+  if (alerts.length > 500) alerts.length = 500;
+
+  // Live feed (overview)
+  const feed = document.getElementById('alert-feed');
+  if (feed.querySelector('.empty-state')) feed.innerHTML = '';
+  const row = document.createElement('div');
+  row.className = `alert-row ar-${type==='down'?'down':type==='up'?'up':type==='warn'?'warn':'info'}`;
+  const icon = type==='down'?'fa-circle-xmark':type==='up'?'fa-circle-check':type==='warn'?'fa-triangle-exclamation':'fa-info-circle';
+  row.innerHTML = `<div class="ar-icon"><i class="fa-solid ${icon}"></i></div>
+    <div class="ar-msg">
+      <span class="ar-ts">[${ts}]</span>
+      <strong style="margin:0 0.3rem">${name||'System'}</strong>
+      <span class="text-muted" style="font-size:0.76rem">${ip||''}</span>
+      <div style="font-size:0.78rem">${msg}</div>
+    </div>`;
+  feed.prepend(row);
+
+  // Alerts table
+  const tbody = document.getElementById('alerts-tbody');
+  const tr = document.createElement('tr');
+  const typeLbl = type==='down'?`<span style="color:var(--red)">DOWN</span>`:type==='up'?`<span style="color:var(--green)">RECOVERED</span>`:type==='warn'?`<span style="color:var(--yellow)">WARNING</span>`:`<span style="color:var(--cyan)">INFO</span>`;
+  tr.innerHTML = `<td class="text-mono" style="font-size:0.72rem">${ts}</td><td>${typeLbl}</td><td>${name||'—'}</td><td class="text-mono">${ip||'—'}</td><td>${msg}</td>`;
+  tbody.prepend(tr);
+}
+
+function clearAlerts() {
+  alerts = [];
+  document.getElementById('alert-feed').innerHTML = `<div class="empty-state" style="padding:1.5rem;"><i class="fa-solid fa-check-circle" style="color:var(--green);font-size:1.5rem;"></i><span class="text-muted" style="font-size:0.8rem;">No alerts.</span></div>`;
+  document.getElementById('alerts-tbody').innerHTML = '';
+  document.getElementById('sb-alert-cnt').style.display = 'none';
+}
+
+function exportAlerts() {
+  const rows = [['Time','Type','Device','IP','Message'],...alerts.map(a=>[a.ts,a.type,a.name,a.ip,a.msg])];
+  downloadCSV(rows, 'networkn_alerts.csv');
+}
+
+// ============================================================
+// CHARTS
+// ============================================================
+function initCharts() {
+  const common = { responsive: true, maintainAspectRatio: false, animation: { duration: 300 },
+    plugins: { legend: { display: false } },
+    scales: { x: { ticks: { color:'#64748b', font:{size:10} }, grid: { color:'rgba(255,255,255,0.03)' } },
+              y: { ticks: { color:'#64748b', font:{size:10} }, grid: { color:'rgba(255,255,255,0.05)' } } }
+  };
+
+  pieChart = new Chart(document.getElementById('status-pie'), {
+    type: 'doughnut',
+    data: { labels:['Online','Down','Warning','Unknown'], datasets:[{ data:[0,0,0,0], backgroundColor:['#22c55e','#ef4444','#eab308','#64748b'], borderWidth:0, hoverOffset:4 }] },
+    options: { responsive:true, maintainAspectRatio:false, cutout:'70%',
+      plugins: { legend: { position:'bottom', labels:{ color:'#94a3b8', font:{size:11}, padding:12 } } } }
+  });
+
+  latencyChart = new Chart(document.getElementById('chart-latency'), {
+    type:'line', data:{ labels:[], datasets:[{ label:'Latency (ms)', data:[], borderColor:'#38bdf8', backgroundColor:'rgba(56,189,248,0.08)', tension:0.4, fill:true, pointRadius:2 }] },
+    options:{ ...common }
+  });
+
+  lossChart = new Chart(document.getElementById('chart-loss'), {
+    type:'bar', data:{ labels:[], datasets:[{ label:'Loss (%)', data:[], backgroundColor:'rgba(239,68,68,0.5)', borderColor:'#ef4444', borderWidth:1 }] },
+    options:{ ...common, scales:{ ...common.scales, y:{ ...common.scales.y, max:100 } } }
+  });
+
+  uptimeChart = new Chart(document.getElementById('chart-uptime'), {
+    type:'line', data:{ labels:[], datasets:[{ label:'Uptime %', data:[], borderColor:'#22c55e', backgroundColor:'rgba(34,197,94,0.08)', tension:0.4, fill:true, pointRadius:2 }] },
+    options:{ ...common, scales:{ ...common.scales, y:{ ...common.scales.y, max:100 } } }
+  });
+
+  availChart = new Chart(document.getElementById('chart-availability'), {
+    type:'doughnut', data:{ labels:['Online','Offline'], datasets:[{ data:[0,0], backgroundColor:['#22c55e','#ef4444'], borderWidth:0, hoverOffset:4 }] },
+    options:{ responsive:true, maintainAspectRatio:false, cutout:'65%',
+      plugins:{ legend:{ position:'bottom', labels:{ color:'#94a3b8', font:{size:11}, padding:10 } } } }
+  });
+}
+
+function updatePieChart(up, down, warn, unknown) {
+  if (!pieChart) return;
+  pieChart.data.datasets[0].data = [up, down, warn, unknown];
+  pieChart.update('none');
+  const list = Object.values(devices);
+  const online = list.filter(d=>d.status==='up'||d.status==='degraded').length;
+  const offline = list.filter(d=>['down','timeout','unreachable'].includes(d.status)).length;
+  if (availChart) { availChart.data.datasets[0].data=[online,offline]; availChart.update('none'); }
+}
+
+function initHistory(id) {
+  if (!analyticsHistory[id]) analyticsHistory[id] = [];
+}
+
+function appendHistory(device) {
+  if (!analyticsHistory[device.id]) analyticsHistory[device.id] = [];
+  analyticsHistory[device.id].push({ ts: Date.now(), latency: device.latency, loss: device.loss || 0, uptime: device.uptime });
+  if (analyticsHistory[device.id].length > 300) analyticsHistory[device.id].shift();
+}
+
+function updateChartData(device) {
+  const selectedId = parseInt(document.getElementById('chart-device')?.value, 10);
+  if (selectedId === device.id) updateCharts();
+}
+
+function updateCharts() {
+  const selEl = document.getElementById('chart-device');
+  if (!selEl) return;
+  const id      = parseInt(selEl.value, 10);
+  const history = analyticsHistory[id] || [];
+  const labels  = history.map(h => new Date(h.ts).toLocaleTimeString());
+  const lats    = history.map(h => h.latency);
+  const losses  = history.map(h => h.loss);
+  const uptimes = history.map(h => h.uptime);
+
+  if (latencyChart) { latencyChart.data.labels = labels; latencyChart.data.datasets[0].data = lats; latencyChart.update('none'); }
+  if (lossChart)    { lossChart.data.labels    = labels; lossChart.data.datasets[0].data    = losses; lossChart.update('none'); }
+  if (uptimeChart)  { uptimeChart.data.labels  = labels; uptimeChart.data.datasets[0].data  = uptimes; uptimeChart.update('none'); }
+}
+
+function updateAgentSelect() {
+  const sel = document.getElementById('add-agent');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">Cloud Ping (public IPs)</option>` +
+    agentList.map(a => `<option value="${a.agentId}" ${!a.online?'disabled':''}>🔌 ${a.label}${a.online?''>' (offline)'}</option>`).join('');
+  sel.value = cur;
+
+  const selA = document.getElementById('chart-device');
+  if (selA) {
+    const list = Object.values(devices);
+    selA.innerHTML = list.length
+      ? list.map(d=>`<option value="${d.id}">${d.name} (${d.ip})</option>`).join('')
+      : '<option>No devices</option>';
+  }
+}
+
+// ============================================================
+// TOPOLOGY (simple auto-layout)
+// ============================================================
+let topoPositions = {};
+
+function renderTopology() {
+  const canvas = document.getElementById('topo-canvas');
+  const svg    = document.getElementById('topo-svg');
+  if (!canvas) return;
+
+  const list = Object.values(devices);
+  if (!list.length) {
+    canvas.innerHTML = `<svg id="topo-svg"></svg><div class="empty-state" style="position:absolute;inset:0;"><i class="fa-solid fa-diagram-project"></i><span>No devices to display.</span></div>`;
+    return;
+  }
+
+  // Remove old nodes
+  canvas.querySelectorAll('.topo-node').forEach(el => el.remove());
+
+  const cols   = Math.ceil(Math.sqrt(list.length));
+  const spacX  = 160, spacY = 120, offX = 30, offY = 30;
+
+  list.forEach((d, i) => {
+    if (!topoPositions[d.id]) {
+      topoPositions[d.id] = { x: offX + (i % cols) * spacX, y: offY + Math.floor(i / cols) * spacY };
+    }
+    const pos  = topoPositions[d.id];
+    const cls  = ['down','timeout','unreachable'].includes(d.status) ? 'tn-down' : d.status === 'up' ? 'tn-up' : d.status === 'degraded' ? 'tn-warn' : '';
+    const icon = { Router:'fa-route', Switch:'fa-network-wired', Firewall:'fa-shield-halved', 'AP (Wi-Fi)':'fa-wifi', Server:'fa-server', Gateway:'fa-door-open', Controller:'fa-tower-broadcast' }[d.type] || 'fa-circle-nodes';
+    const node = document.createElement('div');
+    node.className = `topo-node ${cls}`;
+    node.id = `topo-node-${d.id}`;
+    node.style.left = pos.x + 'px';
+    node.style.top  = pos.y + 'px';
+    node.innerHTML  = `<div style="font-size:1.1rem;margin-bottom:3px;color:var(--cyan)"><i class="fa-solid ${icon}"></i></div>
+      <div class="tn-name">${d.name}</div>
+      <div class="tn-ip">${d.ip}</div>
+      <div class="tn-lat">${d.latency ? d.latency+'ms' : d.status}</div>`;
+    makeDraggable(node, d.id);
+    canvas.appendChild(node);
+  });
+
+  canvas.style.height = Math.max(500, Math.ceil(list.length / cols) * 120 + 100) + 'px';
+  canvas.style.position = 'relative';
+  drawTopoLines();
+}
+
+function makeDraggable(el, id) {
+  let sx, sy, ox, oy;
+  el.addEventListener('mousedown', e => {
+    sx = e.clientX; sy = e.clientY;
+    ox = topoPositions[id].x; oy = topoPositions[id].y;
+    const mv = e2 => {
+      topoPositions[id] = { x: ox + e2.clientX - sx, y: oy + e2.clientY - sy };
+      el.style.left = topoPositions[id].x + 'px';
+      el.style.top  = topoPositions[id].y + 'px';
+      drawTopoLines();
+    };
+    const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  });
+}
+
+function drawTopoLines() { /* future: draw SVG lines for topology links */ }
+
+function autoLayoutTopology() {
+  topoPositions = {};
+  renderTopology();
+}
+
+function saveTopology() {
+  try { localStorage.setItem('networkn_topo', JSON.stringify(topoPositions)); toast('Topology saved!', 'success'); }
+  catch(e) { toast('Could not save topology.', 'error'); }
+}
+
+// ============================================================
+// PING DIAGNOSTICS
+// ============================================================
+async function runPingDiag() {
+  const ip      = document.getElementById('ping-ip').value.trim();
+  const timeout = document.getElementById('ping-timeout').value || 2500;
+  const pkt     = document.getElementById('ping-pkt').value || 32;
+  const out     = document.getElementById('ping-output');
+
+  if (!ip) { toast('Enter an IP.', 'error'); return; }
+  out.textContent = `Pinging ${ip} (timeout:${timeout}ms, size:${pkt}B)...\n`;
+
+  try {
+    const r = await fetch('/api/ping', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ip, timeout: Number(timeout), packetSize: Number(pkt) }) });
+    const d = await r.json();
+    out.textContent += `Status:  ${d.status.toUpperCase()}\nLatency: ${d.latency !== null ? d.latency + 'ms' : 'N/A'}\nLoss:    ${d.loss ?? 0}%\nReason:  ${d.reason || 'OK'}\n`;
+    if (d.status === 'agent_required') out.textContent += `\n⚠️  Private IP detected. Connect a Local Agent to monitor this device.\n`;
+  } catch(e) {
+    out.textContent += `Error: ${e.message}\n`;
+  }
+}
+
+// ============================================================
+// TRACEROUTE
+// ============================================================
+async function runTraceroute() {
+  const ip  = document.getElementById('tr-ip').value.trim();
+  const out = document.getElementById('tr-output');
+  if (!ip) { toast('Enter a target IP.', 'error'); return; }
+  out.textContent = `Traceroute to ${ip}... (up to 15 hops, please wait)\n`;
+
+  try {
+    const r = await fetch('/api/traceroute', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ip }) });
+    const d = await r.json();
+    out.textContent += d.output || 'No output returned.';
+  } catch(e) {
+    out.textContent += `Error: ${e.message}`;
+  }
+}
+
+function openTraceFor(ip) {
+  document.getElementById('tr-ip').value = ip;
+  showView('traceroute');
+  runTraceroute();
+}
+
+// ============================================================
+// SSH TERMINAL
+// ============================================================
+function openSSHFor(ip) {
+  document.getElementById('ssh-ip').value = ip;
+  showView('terminal');
+}
+
+async function launchPuTTY() {
+  const ip    = document.getElementById('ssh-ip').value.trim();
+  const port  = document.getElementById('ssh-port').value || 22;
+  const user  = document.getElementById('ssh-user').value.trim() || 'admin';
+  const proto = document.getElementById('ssh-proto').value;
+
+  try {
+    const r = await fetch('/api/launch-putty', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip,port,user,protocol:proto}) });
+    const d = await r.json();
+    if (d.success) {
+      toast(d.message, 'success');
+      appendSSH(`[SUCCESS] ${d.message} (method: ${d.method})\n`);
+    } else {
+      appendSSH(`[INFO] ${d.message}\nCommand: ${d.cmd || ''}\n`);
+      if (d.cmd) navigator.clipboard?.writeText(d.cmd);
+      toast(d.message, 'info');
+    }
+  } catch(e) { toast('Error: ' + e.message, 'error'); }
+}
+
+function copySSH() {
+  const ip   = document.getElementById('ssh-ip').value.trim();
+  const port = document.getElementById('ssh-port').value || 22;
+  const user = document.getElementById('ssh-user').value.trim() || 'admin';
+  const cmd  = `ssh -p ${port} ${user}@${ip}`;
+  navigator.clipboard?.writeText(cmd);
+  toast(`Copied: ${cmd}`, 'success');
+}
+
+async function runSwCmd(cmd) {
+  const ip = document.getElementById('ssh-ip').value.trim();
+  appendSSH(`\n> ${cmd}\n`);
+  try {
+    const r = await fetch('/api/switch-cmd', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ip,cmd}) });
+    const d = await r.json();
+    appendSSH(d.output + '\n');
+  } catch(e) { appendSSH(`Error: ${e.message}\n`); }
+}
+
+function runCustomCmd() {
+  const inp = document.getElementById('ssh-cmd');
+  const cmd = inp.value.trim();
+  if (!cmd) return;
+  inp.value = '';
+  runSwCmd(cmd);
+}
+
+function appendSSH(text) {
+  const t = document.getElementById('ssh-output');
+  t.textContent += text;
+  t.scrollTop = t.scrollHeight;
+}
+
+// ============================================================
+// BULK IMPORT
+// ============================================================
+function openBulk()  { document.getElementById('bulk-modal').classList.add('open'); }
+function closeBulk() { document.getElementById('bulk-modal').classList.remove('open'); }
+
+function importBulk() {
+  const text = document.getElementById('bulk-txt').value.trim();
+  if (!text) return;
+  const deviceList = [];
+  text.split('\n').forEach(line => {
+    const parts = line.split(',').map(s => s.trim());
+    if (parts.length >= 2 && parts[1]) {
+      deviceList.push({ name:parts[0]||parts[1], ip:parts[1], type:parts[2]||'Unknown', location:parts[3]||'', interval:5000, packetSize:32 });
+    }
+  });
+  if (deviceList.length) {
+    wsSend({ type:'BULK_ADD', devices: deviceList });
+    closeBulk();
+  } else {
+    toast('No valid rows found. Format: Name, IP, Type, Location', 'error');
+  }
+}
+
+function handleBulkFile(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (typeof XLSX === 'undefined') { toast('XLSX library not loaded.','error'); return; }
+  const reader = new FileReader();
+  reader.onload = e => {
+    const wb   = XLSX.read(new Uint8Array(e.target.result), { type:'array' });
+    const ws_  = wb.Sheets[wb.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(ws_, { header:1 });
+    const lines = json.filter(r=>r.length>=2 && r[1]).map(r=>`${r[0]||r[1]}, ${r[1]}, ${r[2]||''}, ${r[3]||''}`);
+    const txt = document.getElementById('bulk-txt');
+    txt.value = (txt.value.trim() ? txt.value + '\n' : '') + lines.join('\n');
+    toast(`Parsed ${lines.length} rows from file.`, 'success');
+    event.target.value = '';
+  };
+  reader.onerror = () => toast('Error reading file','error');
+  reader.readAsArrayBuffer(file);
+}
+
+// ============================================================
+// AGENT UI
+// ============================================================
+function updateAgentUI() {
+  const list = document.getElementById('agent-list');
+  if (!agentList.length) { list.innerHTML = '<div class="text-muted fs-sm">No agents connected.</div>'; return; }
+  list.innerHTML = agentList.map(a => `
+    <div class="agent-card">
+      <div class="agent-dot ${a.online?'on':'off'}"></div>
+      <div>
+        <div class="fw700" style="font-size:0.85rem">${a.label}</div>
+        <div class="text-mono text-muted" style="font-size:0.72rem">${a.agentId}</div>
+        <div class="text-muted" style="font-size:0.72rem">Last seen: ${a.lastSeen ? new Date(a.lastSeen).toLocaleTimeString() : '—'}</div>
+      </div>
+      <div style="margin-left:auto;">
+        <span class="badge ${a.online?'b-up':'b-unknown'}">${a.online?'ONLINE':'OFFLINE'}</span>
+      </div>
+    </div>`).join('');
+}
+
+// ============================================================
+// SETTINGS INFO
+// ============================================================
+function updateSettingsInfo(msg) {
+  const el = document.getElementById('settings-info');
+  if (!el) return;
+  el.textContent = `Cloud Mode: ${isCloud}\nServer Time: ${new Date(msg.serverTime||Date.now()).toLocaleString()}`;
+}
+
+// ============================================================
+// EXPORT CSV
+// ============================================================
+function exportCSV() {
+  const rows = [['Name','IP','Type','Location','Status','Latency','Loss %','Uptime %','Avg Latency','Min','Max','Checks']];
+  Object.values(devices).forEach(d => rows.push([d.name,d.ip,d.type,d.location,d.status,d.latency,d.loss,d.uptime,d.avgLatency,d.minLatency,d.maxLatency,d.checks]));
+  downloadCSV(rows, 'networkn_devices.csv');
+}
+
+function downloadCSV(rows, filename) {
+  const csv  = rows.map(r=>r.map(v=>`"${v??''}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type:'text/csv' });
+  const a    = document.createElement('a');
+  a.href     = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+}
+
+// ============================================================
+// NAVIGATION
+// ============================================================
+function showView(id) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('.sb-item').forEach(i => i.classList.remove('active'));
+  const v = document.getElementById('view-' + id);
+  const n = document.getElementById('nav-' + id);
+  if (v) v.classList.add('active');
+  if (n) n.classList.add('active');
+  activeView = id;
+  document.getElementById('tb-title').textContent = {
+    overview:'Overview', monitoring:'Live Monitoring', devices:'Device Management',
+    topology:'Network Topology', analytics:'Performance Analytics', alerts:'Alerts & Events',
+    ping:'Ping Diagnostics', traceroute:'Traceroute', terminal:'SSH Terminal',
+    agent:'Local Agent', reports:'Reports', settings:'Settings'
+  }[id] || id;
+
+  if (id === 'analytics') updateCharts();
+  if (id === 'topology')  renderTopology();
+  if (id === 'reports')   renderReport();
+}
+
+// ============================================================
+// SOUND & TOAST
+// ============================================================
+function playSound(type) {
+  if (isMuted) return;
+  try { const a = document.getElementById(type==='down'?'snd-down':'snd-up'); if(a){a.currentTime=0;a.play().catch(()=>{});} } catch(e){}
+}
+
+function toggleMute() {
+  isMuted = !isMuted;
+  document.getElementById('mute-icon').className = isMuted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
+  toast(isMuted ? 'Alerts muted' : 'Alerts enabled', 'info');
+}
+
+function toast(msg, type='info') {
+  const box   = document.getElementById('toast-box');
+  const el    = document.createElement('div');
+  el.className = 'toast';
+  const icon  = type==='error'?'fa-triangle-exclamation':type==='success'?'fa-circle-check':'fa-circle-info';
+  const color = type==='error'?'var(--red)':type==='success'?'var(--green)':'var(--cyan)';
+  el.innerHTML = `<i class="fa-solid ${icon}" style="color:${color};flex-shrink:0;"></i><span>${msg}</span>`;
+  box.appendChild(el);
+  setTimeout(() => { el.style.opacity='0'; el.style.transform='translateX(110%)'; el.style.transition='all 0.25s'; setTimeout(()=>el.remove(),260); }, 3200);
+}
+
+// ============================================================
+// INIT
+// ============================================================
+window.addEventListener('DOMContentLoaded', () => {
+  initCharts();
+  connect();
+
+  // Load saved topology positions
+  try { const saved = localStorage.getItem('networkn_topo'); if(saved) topoPositions = JSON.parse(saved); } catch(e){}
+
+  // Set initial filter chip
+  document.getElementById('fc-all')?.classList.add('on');
+});
+</script>
 </body>
 </html>

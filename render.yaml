@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: networkn
+    env: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AGENT_SECRET
+        generateValue: true
+      - key: WS_HEARTBEAT_MS
+        value: 20000

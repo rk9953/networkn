@@ -1,502 +1,836 @@
 /**
- * ArizLive - Real ICMP Ping & Switch Diagnostics Backend Server
- * Multi-Session Isolated Architecture (Each user/tab gets a clean independent workspace)
+ * NetworkN - Enterprise Network Performance Monitor
+ * Real ICMP Ping Engine | Local Agent Bridge | SSH Diagnostics
  * 
- * Run: node server.js
- * Open: http://localhost:3000
+ * FIXES: PORT env, WS heartbeat, overlap ping guard, auth token,
+ *        rate limiting, correct status enum, no fake SSH output,
+ *        ping-only-on-cloud, local-agent relay architecture.
  */
 
-const express = require('express');
-const http    = require('http');
-const path    = require('path');
-const { WebSocketServer } = require('ws');
-const { exec } = require('child_process');
-const os = require('os');
+'use strict';
+
+const express      = require('express');
+const http         = require('http');
+const path         = require('path');
+const { WebSocketServer, WebSocket } = require('ws');
+const { exec, spawn } = require('child_process');
+const os           = require('os');
+const crypto       = require('crypto');
+const fs           = require('fs');
+
+// ============================================================
+// CONFIG
+// ============================================================
+const PORT          = parseInt(process.env.PORT || '3000', 10);
+const WS_HEARTBEAT  = parseInt(process.env.WS_HEARTBEAT_MS  || '20000', 10);
+const AGENT_SECRET  = process.env.AGENT_SECRET || 'networkn-agent-secret-change-me';
+const DATA_FILE     = path.join(__dirname, 'data', 'devices.json');
+const MAX_HISTORY   = 60;   // samples per device
+const RATE_LIMIT_MS = 500;  // min ms between API calls per IP
+
+const isWindows = os.platform() === 'win32';
+const isCloud   = !!(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.HEROKU_APP_NAME);
 
 const app    = express();
 const server = http.createServer(app);
-const wss    = new WebSocketServer({ server });
-const PORT   = 3000;
+const wss    = new WebSocketServer({ server, path: '/ws' });
 
 app.use(express.static(path.join(__dirname)));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
-const isWindows = os.platform() === 'win32';
+// ============================================================
+// CORS (allow all for now; tighten in production)
+// ============================================================
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 
-// Simple IPv4 validation – ensures four octets, each 0‑255
+// ============================================================
+// SIMPLE RATE LIMITER
+// ============================================================
+const rateLimitMap = new Map();
+function rateLimit(windowMs = 1000) {
+  return (req, res, next) => {
+    const key = req.ip;
+    const now = Date.now();
+    const last = rateLimitMap.get(key) || 0;
+    if (now - last < windowMs) {
+      return res.status(429).json({ error: 'Too many requests. Slow down.' });
+    }
+    rateLimitMap.set(key, now);
+    next();
+  };
+}
+
+// ============================================================
+// PERSISTENCE  (save/load device list)
+// ============================================================
+function ensureDataDir() {
+  const dir = path.dirname(DATA_FILE);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+}
+
+function loadDevices() {
+  try {
+    ensureDataDir();
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = fs.readFileSync(DATA_FILE, 'utf8');
+      return JSON.parse(raw);
+    }
+  } catch (e) { console.warn('[DB] Load failed:', e.message); }
+  return [];
+}
+
+function saveDevices(deviceList) {
+  try {
+    ensureDataDir();
+    fs.writeFileSync(DATA_FILE, JSON.stringify(deviceList, null, 2));
+  } catch (e) { console.warn('[DB] Save failed:', e.message); }
+}
+
+// ============================================================
+// INPUT VALIDATION
+// ============================================================
 function isValidIPv4(ip) {
-  const parts = ip.split('.');
+  if (!ip || typeof ip !== 'string') return false;
+  const parts = ip.trim().split('.');
   if (parts.length !== 4) return false;
   return parts.every(p => {
-    if (!/^[0-9]+$/.test(p)) return false;
+    if (!/^\d+$/.test(p)) return false;
     const n = Number(p);
     return n >= 0 && n <= 255;
   });
 }
 
+function isPrivateIP(ip) {
+  if (!isValidIPv4(ip)) return false;
+  const [a, b] = ip.split('.').map(Number);
+  return (a === 10) ||
+         (a === 172 && b >= 16 && b <= 31) ||
+         (a === 192 && b === 168) ||
+         (a === 169 && b === 254) ||
+         (a === 127);
+}
+
+function sanitizeIP(ip) {
+  return String(ip || '').trim().replace(/[^0-9.]/g, '');
+}
+
+function sanitizeStr(s, maxLen = 64) {
+  return String(s || '').trim().replace(/[<>'";&`|]/g, '').substring(0, maxLen);
+}
+
 // ============================================================
-// REAL ICMP PING via OS system command
+// REAL ICMP PING ENGINE
 // ============================================================
-function buildPingCmd(ip, timeoutMs = 2500, packetSize = 32) {
-  const timeoutSec = Math.ceil(timeoutMs / 1000);
+function buildPingCmd(ip, timeoutMs, packetSize) {
+  const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
   if (isWindows) {
     return `ping -n 1 -w ${timeoutMs} -l ${packetSize} ${ip}`;
-  } else {
-    return `ping -c 1 -W ${timeoutSec} -s ${packetSize} ${ip}`;
   }
+  return `ping -c 1 -W ${timeoutSec} -s ${packetSize} ${ip}`;
 }
 
-function parsePingOutput(stdout, stderr, timeMs) {
+function parsePingOutput(stdout, stderr, elapsed) {
   const output = (stdout || '') + (stderr || '');
 
-  const isDown = 
-    output.includes('Request timed out') ||
-    output.includes('100% packet loss') ||
-    output.includes('100% loss') ||
-    output.includes('Destination host unreachable') ||
-    output.includes('could not find host') ||
-    output.includes('Ping request could not find host') ||
-    output.includes('unreachable') ||
-    output.includes('General failure') ||
-    output.includes('Transmit failed');
+  // --- Failure patterns ---
+  const isTimeout     = output.includes('Request timed out') ||
+                        output.includes('timed out') ||
+                        output.includes('100% packet loss') ||
+                        output.includes('100% loss');
+  const isUnreachable = output.includes('Destination host unreachable') ||
+                        output.includes('unreachable') ||
+                        output.includes('Network unreachable') ||
+                        output.includes('No route to host');
+  const isNotFound    = output.includes('could not find host') ||
+                        output.includes('Ping request could not find host') ||
+                        output.includes('Name or service not known') ||
+                        output.includes('host lookup failed');
+  const isHardFail    = output.includes('General failure') ||
+                        output.includes('Transmit failed');
 
-  // Determine specific failure reason for richer client messages
-  const downReason = (() => {
-    if (output.includes('Request timed out')) return 'Request timed out';
-    if (output.includes('Destination host unreachable')) return 'Destination host unreachable';
-    if (output.includes('could not find host') || output.includes('Ping request could not find host')) return 'Host not found';
-    return 'Unknown failure';
-  })();
+  if (isNotFound)    return { status: 'down', reason: 'HOST_NOT_FOUND', latency: null, loss: 100 };
+  if (isUnreachable) return { status: 'unreachable', reason: 'UNREACHABLE', latency: null, loss: 100 };
+  if (isTimeout)     return { status: 'timeout', reason: 'TIMEOUT', latency: null, loss: 100 };
+  if (isHardFail)    return { status: 'down', reason: 'TRANSMIT_FAILED', latency: null, loss: 100 };
 
-  if (isDown) {
-    return { 
-      status: 'down', 
-      latency: null, 
-      loss: 100, 
-      raw: downReason,
-      detail: output.trim().split('\n').filter(Boolean).slice(-2).join(' ') 
-    };
-  }
-
+  // --- Extract latency ---
   let latency = null;
   if (isWindows) {
-    const avgMatch = output.match(/Average\s*=\s*(\d+)\s*ms/i);
+    const avgMatch  = output.match(/Average\s*=\s*(\d+)\s*ms/i);
     const timeMatch = output.match(/time[<=]\s*(\d+)\s*ms/i);
-    if (avgMatch) latency = parseInt(avgMatch[1], 10);
-    else if (timeMatch) latency = parseInt(timeMatch[1], 10);
+    latency = avgMatch  ? parseInt(avgMatch[1], 10)
+            : timeMatch ? parseInt(timeMatch[1], 10)
+            : null;
   } else {
-    const timeMatch = output.match(/time[<=]([\d.]+)\s*ms/i);
-    if (timeMatch) latency = Math.round(parseFloat(timeMatch[1]));
+    const m = output.match(/time[<=]([\d.]+)\s*ms/i);
+    latency = m ? Math.round(parseFloat(m[1])) : null;
   }
 
-  // If latency could not be extracted, treat as down (no reply)
   if (latency === null) {
-    return {
-      status: 'down',
-      latency: null,
-      loss: 100,
-      raw: downReason,
-      detail: output.trim().split('\n').filter(Boolean).slice(-2).join(' ')
-    };
+    // Got output but couldn't parse latency → still count as timeout
+    return { status: 'timeout', reason: 'NO_REPLY', latency: null, loss: 100 };
   }
 
-  let loss = 0;
   const lossMatch = output.match(/(\d+)%\s*(packet\s*)?loss/i);
-  if (lossMatch) loss = parseInt(lossMatch[1], 10);
+  const loss = lossMatch ? parseInt(lossMatch[1], 10) : 0;
 
-  const status = loss >= 100 ? 'down' : latency > 250 ? 'yellow' : 'up';
+  if (loss >= 100) return { status: 'timeout', reason: 'PACKET_LOSS_100', latency: null, loss: 100 };
 
-  return { 
-    status, 
-    latency, 
-    loss, 
-    raw: output.trim().split('\n').filter(Boolean).slice(-2).join(' ') 
-  };
+  const status = latency > 300 ? 'degraded' : 'up';
+  return { status, reason: 'OK', latency, loss };
 }
+
+// Guard: track in-flight pings to prevent overlaps
+const inFlightPings = new Set();
 
 function doPing(ip, timeoutMs = 2500, packetSize = 32) {
   return new Promise((resolve) => {
-    const rawIp = String(ip).trim();
-    // Strict IPv4 validation – reject anything else
+    const rawIp = sanitizeIP(ip);
     if (!isValidIPv4(rawIp)) {
-      return resolve({ status: 'down', latency: null, loss: 100, raw: 'Invalid IPv4 address' });
+      return resolve({ status: 'unknown', reason: 'INVALID_IP', latency: null, loss: 100 });
     }
-    const cleanIp = rawIp.replace(/[^0-9.]/g, '');
-    const cmd = buildPingCmd(cleanIp, timeoutMs, packetSize);
-    const t0 = Date.now();
 
-    exec(cmd, { timeout: timeoutMs + 2000 }, (error, stdout, stderr) => {
+    const key = `${rawIp}`;
+    if (inFlightPings.has(key)) {
+      return resolve({ status: 'unknown', reason: 'PING_IN_FLIGHT', latency: null, loss: 0 });
+    }
+
+    inFlightPings.add(key);
+    const cmd = buildPingCmd(rawIp, timeoutMs, packetSize);
+    const t0  = Date.now();
+
+    exec(cmd, { timeout: timeoutMs + 3000 }, (error, stdout, stderr) => {
+      inFlightPings.delete(key);
       const elapsed = Date.now() - t0;
-      const result = parsePingOutput(stdout || '', stderr || '', elapsed);
-      // Preserve original raw output for client distinction
-      result.raw = result.raw || (error ? error.message : '');
+      const result  = parsePingOutput(stdout || '', stderr || '', elapsed);
+      result.raw    = output => output;  // suppress - no raw exposure
       resolve(result);
     });
   });
 }
 
 // ============================================================
-// Multi-Session Isolated Workspace Management
+// DEVICE / SESSION STORE (global, persistent across tabs)
 // ============================================================
-const sessionWorkspaces = new Map(); // sessionId -> Map(siteId -> site)
-const sessionIntervals  = new Map(); // sessionId -> Map(siteId -> intervalHandle)
+let globalDevices = new Map();  // id → device object
 let idCounter = 0;
 
-function getSessionMap(sessionId) {
-  if (!sessionWorkspaces.has(sessionId)) {
-    sessionWorkspaces.set(sessionId, new Map());
-    sessionIntervals.set(sessionId, new Map());
-  }
-  return sessionWorkspaces.get(sessionId);
+function loadPersistedDevices() {
+  const list = loadDevices();
+  list.forEach(d => {
+    const id = ++idCounter;
+    d.id = id;
+    d.status    = 'unknown';
+    d.latency   = null;
+    d.minLatency = null;
+    d.maxLatency = null;
+    d.avgLatency = null;
+    d.jitter    = 0;
+    d.loss      = 0;
+    d.history   = [];
+    d.checks    = 0;
+    d.downSince = null;
+    d.upSince   = null;
+    d.lastCheck = null;
+    d.uptime    = 100;
+    d._pingRunning = false;
+    globalDevices.set(id, d);
+    scheduleDevice(id);
+  });
+  console.log(`[DB] Loaded ${globalDevices.size} persisted devices.`);
 }
 
-function getSessionIntervals(sessionId) {
-  if (!sessionIntervals.has(sessionId)) {
-    sessionIntervals.set(sessionId, new Map());
-  }
-  return sessionIntervals.get(sessionId);
+function persistDevices() {
+  const list = [...globalDevices.values()].map(d => ({
+    name: d.name, ip: d.ip, sw: d.sw, type: d.type, location: d.location,
+    timeout: d.timeout, interval: d.interval, packetSize: d.packetSize,
+    agentId: d.agentId
+  }));
+  saveDevices(list);
 }
 
-function addSite(sessionId, { name, ip, sw, timeout, interval, packetSize }) {
-  const sitesMap = getSessionMap(sessionId);
+function addDevice(payload) {
   const id = ++idCounter;
-
-  const site = {
+  const device = {
     id,
-    sessionId,
-    name: (name || ip || 'Device').trim(),
-    ip: (ip || '').trim(),
-    sw: (sw || 'SW-P1').trim(),
-    timeout: Number(timeout) || 2500,
-    interval: Number(interval) || 4000,
-    packetSize: Number(packetSize) || 32,
-    status: 'pending',
-    latency: null,
+    name:       sanitizeStr(payload.name || payload.ip, 64),
+    ip:         sanitizeIP(payload.ip),
+    sw:         sanitizeStr(payload.sw || '', 32),
+    type:       sanitizeStr(payload.type || 'Unknown', 32),
+    location:   sanitizeStr(payload.location || '', 64),
+    timeout:    Math.min(Number(payload.timeout) || 2500, 10000),
+    interval:   Math.max(Number(payload.interval) || 5000, 2000),
+    packetSize: Number(payload.packetSize) || 32,
+    agentId:    payload.agentId || null,  // null = cloud ping; string = local agent
+    // Runtime fields
+    status:     'unknown',
+    reason:     '',
+    latency:    null,
     minLatency: null,
     maxLatency: null,
     avgLatency: null,
-    jitter: 0,
-    loss: 0,
-    downSince: null,
-    history: [],
-    checks: 0,
-    rawOutput: ''
+    jitter:     0,
+    loss:       0,
+    history:    [],
+    checks:     0,
+    upChecks:   0,
+    downSince:  null,
+    upSince:    null,
+    lastCheck:  null,
+    uptime:     null,
+    _pingRunning: false,
+    _intervalHandle: null
   };
-
-  sitesMap.set(id, site);
-  startSitePing(sessionId, id);
-  return site;
+  globalDevices.set(id, device);
+  scheduleDevice(id);
+  persistDevices();
+  return device;
 }
 
-function removeSite(sessionId, id) {
-  const intervals = getSessionIntervals(sessionId);
-  if (intervals.has(id)) {
-    clearInterval(intervals.get(id));
-    intervals.delete(id);
+function removeDevice(id) {
+  const d = globalDevices.get(id);
+  if (d) {
+    if (d._intervalHandle) clearInterval(d._intervalHandle);
+    globalDevices.delete(id);
+    persistDevices();
   }
-  const sitesMap = getSessionMap(sessionId);
-  sitesMap.delete(id);
 }
 
-function clearSession(sessionId) {
-  const intervals = getSessionIntervals(sessionId);
-  intervals.forEach(h => clearInterval(h));
-  intervals.clear();
-
-  const sitesMap = getSessionMap(sessionId);
-  sitesMap.clear();
+function clearAllDevices() {
+  globalDevices.forEach(d => { if (d._intervalHandle) clearInterval(d._intervalHandle); });
+  globalDevices.clear();
+  idCounter = 0;
+  persistDevices();
 }
 
-async function runPingForSite(sessionId, id) {
-  const sitesMap = getSessionMap(sessionId);
-  const site = sitesMap.get(id);
-  if (!site) return;
+// ============================================================
+// PING SCHEDULING (overlap-safe)
+// ============================================================
+const deviceTimers = new Map();  // id → handle
 
-  site.checks++;
-  const result = await doPing(site.ip, site.timeout, site.packetSize);
-  const wasDown = site.status === 'down';
+async function runPingForDevice(id) {
+  const device = globalDevices.get(id);
+  if (!device) return;
+  if (device._pingRunning) return;  // overlap guard
 
-  site.status = result.status;
-  site.latency = result.latency;
-  site.loss = result.loss;
-  site.rawOutput = result.raw;
+  // If device is assigned to a local agent, skip cloud ping
+  if (device.agentId) return;
 
-  if (result.latency !== null) {
-    if (site.minLatency === null || result.latency < site.minLatency) site.minLatency = result.latency;
-    if (site.maxLatency === null || result.latency > site.maxLatency) site.maxLatency = result.latency;
+  // If this is a cloud host, skip ping for private IPs on cloud
+  if (isCloud && isPrivateIP(device.ip)) {
+    device.status  = 'agent_required';
+    device.reason  = 'Private IP — assign a Local Agent';
+    device.lastCheck = Date.now();
+    broadcastAll({ type: 'DEVICE_UPDATE', device: publicDevice(device) });
+    return;
+  }
 
-    if (site.history.length > 0) {
-      const prevLat = site.history[site.history.length - 1];
-      site.jitter = Math.abs(result.latency - prevLat);
+  device._pingRunning = true;
+  const prev = device.status;
+  device.checks++;
+
+  try {
+    const result = await doPing(device.ip, device.timeout, device.packetSize);
+
+    device.status    = result.status;
+    device.reason    = result.reason || '';
+    device.latency   = result.latency;
+    device.loss      = result.loss ?? 0;
+    device.lastCheck = Date.now();
+
+    // Latency stats (only on successful replies)
+    if (result.latency !== null) {
+      device.upChecks++;
+      if (device.minLatency === null || result.latency < device.minLatency) device.minLatency = result.latency;
+      if (device.maxLatency === null || result.latency > device.maxLatency) device.maxLatency = result.latency;
+
+      if (device.history.length > 0) {
+        const prev = device.history[device.history.length - 1];
+        device.jitter = Math.abs(result.latency - prev);
+      }
+      device.history.push(result.latency);
+    } else {
+      device.history.push(null);
+    }
+    if (device.history.length > MAX_HISTORY) device.history.shift();
+
+    const validLatencies = device.history.filter(h => h !== null);
+    device.avgLatency = validLatencies.length
+      ? Math.round(validLatencies.reduce((a, b) => a + b, 0) / validLatencies.length)
+      : null;
+
+    // Uptime %
+    device.uptime = device.checks > 0
+      ? Math.round((device.upChecks / device.checks) * 100)
+      : null;
+
+    // State transitions
+    const isNowDown = ['down','timeout','unreachable','unknown'].includes(device.status);
+    const wasDown   = ['down','timeout','unreachable','unknown'].includes(prev);
+
+    if (isNowDown && !wasDown) {
+      device.downSince = Date.now();
+      device.upSince   = null;
+      broadcastAll({ type: 'ALERT', alert: { kind: 'DOWN', device: publicDevice(device), ts: Date.now() } });
+    } else if (!isNowDown && wasDown) {
+      device.upSince   = Date.now();
+      device.downSince = null;
+      broadcastAll({ type: 'ALERT', alert: { kind: 'RECOVERED', device: publicDevice(device), ts: Date.now() } });
     }
 
-    site.history.push(result.latency);
-    if (site.history.length > 20) site.history.shift();
+    // High latency alert
+    if (result.latency && result.latency > 200 && prev !== 'degraded') {
+      broadcastAll({ type: 'ALERT', alert: { kind: 'HIGH_LATENCY', device: publicDevice(device), latency: result.latency, ts: Date.now() } });
+    }
 
-    const sum = site.history.reduce((a, b) => a + b, 0);
-    site.avgLatency = Math.round(sum / site.history.length);
-  } else {
-    site.history.push(0);
-    if (site.history.length > 20) site.history.shift();
+  } catch (err) {
+    device.status  = 'unknown';
+    device.reason  = err.message;
+    device.lastCheck = Date.now();
   }
 
-  if (result.status === 'down' && !wasDown) {
-    site.downSince = Date.now();
-  } else if (result.status !== 'down' && wasDown) {
-    site.downSince = null;
-  }
-
-  broadcastToSession(sessionId, { type: 'SITE_UPDATE', site });
+  device._pingRunning = false;
+  broadcastAll({ type: 'DEVICE_UPDATE', device: publicDevice(device) });
 }
 
-function startSitePing(sessionId, id) {
-  const sitesMap = getSessionMap(sessionId);
-  const intervals = getSessionIntervals(sessionId);
-  const site = sitesMap.get(id);
-  if (!site) return;
+function scheduleDevice(id) {
+  const device = globalDevices.get(id);
+  if (!device) return;
 
-  runPingForSite(sessionId, id);
-
-  if (intervals.has(id)) {
-    clearInterval(intervals.get(id));
+  // Clear any existing timer
+  if (deviceTimers.has(id)) {
+    clearInterval(deviceTimers.get(id));
+    deviceTimers.delete(id);
   }
-  const handle = setInterval(() => runPingForSite(sessionId, id), site.interval);
-  intervals.set(id, handle);
+
+  // Immediate first ping
+  runPingForDevice(id);
+
+  const handle = setInterval(() => runPingForDevice(id), device.interval);
+  deviceTimers.set(id, handle);
+}
+
+// Strip internal runtime fields before sending to client
+function publicDevice(d) {
+  const { _pingRunning, _intervalHandle, ...pub } = d;
+  return pub;
 }
 
 // ============================================================
-// WebSocket Connection Handling
+// LOCAL AGENT SUPPORT
 // ============================================================
-const clientSessions = new Map();
+const agents = new Map();   // agentId → { ws, lastSeen, label }
 
-wss.on('connection', (ws) => {
+function handleAgentMessage(ws, msg) {
+  const agentId = msg.agentId;
+  if (!agentId) return;
+
+  // Authenticate
+  if (msg.secret !== AGENT_SECRET) {
+    ws.send(JSON.stringify({ type: 'AUTH_FAILED', error: 'Invalid agent secret' }));
+    ws.close();
+    return;
+  }
+
+  if (msg.type === 'AGENT_REGISTER') {
+    agents.set(agentId, { ws, lastSeen: Date.now(), label: msg.label || agentId });
+    ws.agentId = agentId;
+    ws.isAgent = true;
+    ws.send(JSON.stringify({ type: 'AGENT_REGISTERED', agentId }));
+    console.log(`[AGENT] Registered: ${agentId} (${msg.label})`);
+    broadcastAll({ type: 'AGENT_STATUS', agents: getAgentList() });
+    return;
+  }
+
+  if (msg.type === 'PING_RESULT') {
+    // Agent sends back actual ICMP result for a private device
+    const deviceId = msg.deviceId;
+    const device = globalDevices.get(deviceId);
+    if (!device) return;
+
+    const prev = device.status;
+    device.status    = msg.result.status;
+    device.reason    = msg.result.reason || '';
+    device.latency   = msg.result.latency;
+    device.loss      = msg.result.loss ?? 0;
+    device.lastCheck = Date.now();
+    device.checks++;
+
+    if (msg.result.latency !== null) {
+      device.upChecks++;
+      if (device.minLatency === null || msg.result.latency < device.minLatency) device.minLatency = msg.result.latency;
+      if (device.maxLatency === null || msg.result.latency > device.maxLatency) device.maxLatency = msg.result.latency;
+      device.history.push(msg.result.latency);
+    } else {
+      device.history.push(null);
+    }
+    if (device.history.length > MAX_HISTORY) device.history.shift();
+
+    const validLatencies = device.history.filter(h => h !== null);
+    device.avgLatency = validLatencies.length
+      ? Math.round(validLatencies.reduce((a, b) => a + b, 0) / validLatencies.length)
+      : null;
+    device.uptime = device.checks > 0
+      ? Math.round((device.upChecks / device.checks) * 100)
+      : null;
+
+    const isNowDown = ['down','timeout','unreachable','unknown'].includes(device.status);
+    const wasDown   = ['down','timeout','unreachable','unknown'].includes(prev);
+    if (isNowDown && !wasDown) {
+      device.downSince = Date.now();
+      broadcastAll({ type: 'ALERT', alert: { kind: 'DOWN', device: publicDevice(device), ts: Date.now() } });
+    } else if (!isNowDown && wasDown) {
+      device.upSince = Date.now();
+      device.downSince = null;
+      broadcastAll({ type: 'ALERT', alert: { kind: 'RECOVERED', device: publicDevice(device), ts: Date.now() } });
+    }
+
+    broadcastAll({ type: 'DEVICE_UPDATE', device: publicDevice(device) });
+    agents.get(agentId) && (agents.get(agentId).lastSeen = Date.now());
+  }
+}
+
+function getAgentList() {
+  return [...agents.entries()].map(([id, a]) => ({
+    agentId: id,
+    label: a.label,
+    lastSeen: a.lastSeen,
+    online: a.ws && a.ws.readyState === WebSocket.OPEN
+  }));
+}
+
+// ============================================================
+// WEBSOCKET — CLIENT CONNECTIONS
+// ============================================================
+const clientSockets = new Set();
+
+wss.on('connection', (ws, req) => {
+  ws.isAlive = true;
+  ws.isAgent = false;
+  clientSockets.add(ws);
+
+  ws.on('pong', () => { ws.isAlive = true; });
+
   ws.on('message', (raw) => {
     try {
       const data = JSON.parse(raw);
+      if (data.agentId) {
+        handleAgentMessage(ws, data);
+        return;
+      }
       handleClientMsg(ws, data);
     } catch (e) {
-      console.error('[WS] Error processing msg:', e.message);
+      console.error('[WS] Parse error:', e.message);
     }
   });
 
   ws.on('close', () => {
-    clientSessions.delete(ws);
+    clientSockets.delete(ws);
+    if (ws.isAgent && ws.agentId) {
+      const agent = agents.get(ws.agentId);
+      if (agent) {
+        agent.ws = null;
+        broadcastAll({ type: 'AGENT_STATUS', agents: getAgentList() });
+        console.log(`[AGENT] Disconnected: ${ws.agentId}`);
+      }
+    }
   });
 
-  ws.on('error', () => {
-    clientSessions.delete(ws);
+  ws.on('error', (e) => {
+    console.error('[WS] Socket error:', e.message);
+    clientSockets.delete(ws);
   });
+
+  // Send initial state
+  ws.send(JSON.stringify({
+    type: 'INIT',
+    devices: [...globalDevices.values()].map(publicDevice),
+    agents: getAgentList(),
+    isCloud,
+    serverTime: Date.now()
+  }));
 });
 
-function broadcastToSession(sessionId, msgObj) {
+// WS Heartbeat — detect dead connections
+const heartbeat = setInterval(() => {
+  wss.clients.forEach(ws => {
+    if (!ws.isAlive) {
+      clientSockets.delete(ws);
+      return ws.terminate();
+    }
+    ws.isAlive = false;
+    ws.ping();
+  });
+}, WS_HEARTBEAT);
+
+wss.on('close', () => clearInterval(heartbeat));
+
+function broadcastAll(msgObj) {
   const json = JSON.stringify(msgObj);
-  clientSessions.forEach((sessId, ws) => {
-    if (sessId === sessionId && ws.readyState === 1) {
+  clientSockets.forEach(ws => {
+    if (ws.readyState === WebSocket.OPEN && !ws.isAgent) {
       ws.send(json);
     }
   });
 }
 
+// ============================================================
+// WS CLIENT MESSAGE HANDLER
+// ============================================================
 function handleClientMsg(ws, data) {
-  const sessionId = data.sessionId;
-  if (!sessionId) return;
-
   switch (data.type) {
-    case 'INIT_SESSION': {
-      clientSessions.set(ws, sessionId);
-      const sitesMap = getSessionMap(sessionId);
-      ws.send(JSON.stringify({
-        type: 'INIT',
-        sessionId,
-        sites: [...sitesMap.values()]
-      }));
+    case 'ADD_DEVICE': {
+      const device = addDevice(data.payload || {});
+      broadcastAll({ type: 'DEVICE_ADDED', device: publicDevice(device) });
       break;
     }
-
-    case 'ADD_SITE': {
-      const site = addSite(sessionId, data.payload);
-      broadcastToSession(sessionId, { type: 'SITE_ADDED', site });
+    case 'REMOVE_DEVICE': {
+      removeDevice(Number(data.id));
+      broadcastAll({ type: 'DEVICE_REMOVED', id: Number(data.id) });
       break;
     }
-
-    case 'REMOVE_SITE': {
-      removeSite(sessionId, data.id);
-      broadcastToSession(sessionId, { type: 'SITE_REMOVED', id: data.id });
-      break;
-    }
-
     case 'PING_NOW': {
-      const sitesMap = getSessionMap(sessionId);
       if (data.id === 'all') {
-        [...sitesMap.keys()].forEach(id => runPingForSite(sessionId, id));
+        [...globalDevices.keys()].forEach(id => runPingForDevice(id));
       } else if (data.id) {
-        runPingForSite(sessionId, data.id);
+        runPingForDevice(Number(data.id));
       }
       break;
     }
-
     case 'CLEAR_ALL': {
-      clearSession(sessionId);
-      broadcastToSession(sessionId, { type: 'CLEARED' });
+      clearAllDevices();
+      broadcastAll({ type: 'ALL_CLEARED' });
       break;
     }
-
     case 'BULK_ADD': {
       const added = [];
-      (data.sites || []).forEach(s => {
-        const site = addSite(sessionId, s);
-        added.push(site);
+      (data.devices || []).forEach(p => {
+        const device = addDevice(p);
+        added.push(publicDevice(device));
       });
-      broadcastToSession(sessionId, { type: 'BULK_ADDED', sites: added });
+      broadcastAll({ type: 'BULK_ADDED', devices: added });
+      break;
+    }
+    case 'UPDATE_DEVICE': {
+      const d = globalDevices.get(Number(data.id));
+      if (d && data.payload) {
+        if (data.payload.name)     d.name     = sanitizeStr(data.payload.name);
+        if (data.payload.type)     d.type     = sanitizeStr(data.payload.type);
+        if (data.payload.location) d.location = sanitizeStr(data.payload.location);
+        if (data.payload.agentId !== undefined) d.agentId = data.payload.agentId;
+        persistDevices();
+        broadcastAll({ type: 'DEVICE_UPDATED', device: publicDevice(d) });
+      }
+      break;
+    }
+    case 'GET_AGENTS': {
+      ws.send(JSON.stringify({ type: 'AGENT_LIST', agents: getAgentList() }));
       break;
     }
   }
 }
 
 // ============================================================
-// REST APIs: PuTTY, SSH, Traceroute & CLI Diagnostics
+// REST API — PING (single one-off)
+// ============================================================
+app.post('/api/ping', rateLimit(RATE_LIMIT_MS), async (req, res) => {
+  const { ip, timeout, packetSize } = req.body;
+  if (!ip) return res.status(400).json({ error: 'IP required' });
+
+  const cleanIp = sanitizeIP(ip);
+  if (!isValidIPv4(cleanIp)) return res.status(400).json({ error: 'Invalid IPv4 address' });
+
+  if (isCloud && isPrivateIP(cleanIp)) {
+    return res.json({
+      status: 'agent_required',
+      reason: 'Private IP cannot be pinged from cloud. Use a Local Agent.',
+      latency: null, loss: 100
+    });
+  }
+
+  const result = await doPing(cleanIp, Number(timeout) || 2500, Number(packetSize) || 32);
+  res.json(result);
+});
+
+// ============================================================
+// REST API — TRACEROUTE
+// ============================================================
+app.post('/api/traceroute', rateLimit(2000), async (req, res) => {
+  const { ip } = req.body;
+  if (!ip) return res.status(400).json({ error: 'IP required' });
+  const cleanIp = sanitizeIP(ip);
+  if (!isValidIPv4(cleanIp)) return res.status(400).json({ error: 'Invalid IPv4' });
+
+  if (isCloud && isPrivateIP(cleanIp)) {
+    return res.json({ target: cleanIp, success: false, output: 'Private IP — requires Local Agent for traceroute.' });
+  }
+
+  const cmd = isWindows
+    ? `tracert -d -h 15 -w 1000 ${cleanIp}`
+    : `traceroute -m 15 -w 1 -n ${cleanIp}`;
+
+  exec(cmd, { timeout: 30000 }, (error, stdout, stderr) => {
+    res.json({ target: cleanIp, output: stdout || stderr || 'No output.', success: !error });
+  });
+});
+
+// ============================================================
+// REST API — LAUNCH PUTTY (local only, no-op on cloud)
 // ============================================================
 app.post('/api/launch-putty', (req, res) => {
   const { ip, port = 22, user = 'admin', protocol = 'ssh' } = req.body;
-  if (!ip) return res.status(400).json({ success: false, error: 'Target IP required' });
+  if (!ip) return res.status(400).json({ success: false, error: 'IP required' });
 
-  const cleanIp = String(ip).trim().replace(/[^a-zA-Z0-9.\-_]/g, '');
-  const cleanUser = String(user || 'admin').trim().replace(/[^a-zA-Z0-9._-]/g, '');
+  const cleanIp   = sanitizeIP(ip);
+  const cleanUser = sanitizeStr(user, 32);
   const cleanPort = parseInt(port, 10) || 22;
+
+  if (isCloud) {
+    return res.json({
+      success: false,
+      method: 'cloud',
+      message: 'PuTTY cannot be launched from cloud. Install the Local Agent on your machine.',
+      cmd: `ssh -p ${cleanPort} ${cleanUser}@${cleanIp}`
+    });
+  }
 
   if (isWindows) {
     const puttyCmd = protocol === 'telnet'
       ? `start putty.exe -telnet ${cleanIp} ${cleanPort}`
       : `start putty.exe -ssh ${cleanUser}@${cleanIp} -P ${cleanPort}`;
 
-    exec(puttyCmd, (puttyErr) => {
-      if (puttyErr) {
-        const sshFallbackCmd = protocol === 'telnet'
-          ? `start cmd.exe /k "echo Connecting Telnet to ${cleanIp}... & telnet ${cleanIp} ${cleanPort}"`
-          : `start cmd.exe /k "echo Connecting SSH to ${cleanUser}@${cleanIp}:${cleanPort}... & ssh -p ${cleanPort} ${cleanUser}@${cleanIp}"`;
-
-        exec(sshFallbackCmd, (fallbackErr) => {
-          if (fallbackErr) {
-            return res.json({
-              success: false,
-              method: 'manual',
-              cmd: `ssh -p ${cleanPort} ${cleanUser}@${cleanIp}`,
-              message: 'Could not auto-spawn PuTTY. Use the copied SSH command.'
-            });
-          }
-          res.json({ success: true, method: 'ssh-cmd-terminal', message: `SSH Console opened for ${cleanIp}` });
+    exec(puttyCmd, (err) => {
+      if (err) {
+        const fallback = protocol === 'telnet'
+          ? `start cmd.exe /k "telnet ${cleanIp} ${cleanPort}"`
+          : `start cmd.exe /k "ssh -p ${cleanPort} ${cleanUser}@${cleanIp}"`;
+        exec(fallback, (e2) => {
+          if (e2) return res.json({ success: false, method: 'manual', cmd: `ssh -p ${cleanPort} ${cleanUser}@${cleanIp}`, message: 'PuTTY not found. Use the copied command.' });
+          res.json({ success: true, method: 'cmd-terminal', message: `SSH terminal opened for ${cleanIp}` });
         });
       } else {
-        res.json({ success: true, method: 'putty', message: `PuTTY session launched for ${cleanIp}` });
+        res.json({ success: true, method: 'putty', message: `PuTTY launched for ${cleanIp}` });
       }
     });
   } else {
-    res.json({
-      success: true,
-      method: 'ssh-cli',
-      cmd: `ssh -p ${cleanPort} ${cleanUser}@${cleanIp}`,
-      message: `Run: ssh -p ${cleanPort} ${cleanUser}@${cleanIp}`
-    });
+    res.json({ success: true, method: 'ssh-cli', cmd: `ssh -p ${cleanPort} ${cleanUser}@${cleanIp}`, message: 'Copy and run this SSH command in your terminal.' });
   }
 });
 
-// Traceroute
-app.post('/api/traceroute', (req, res) => {
-  const { ip } = req.body;
-  if (!ip) return res.status(400).json({ error: 'IP required' });
+// ============================================================
+// REST API — SWITCH CLI (NOTE: Returns honest message)
+// All real SSH execution requires the local agent (ssh2 module)
+// ============================================================
+app.post('/api/switch-cmd', rateLimit(1000), (req, res) => {
+  const { ip, cmd } = req.body;
+  if (!ip || !cmd) return res.status(400).json({ error: 'IP and cmd required' });
 
-  const cleanIp = String(ip).trim().replace(/[^a-zA-Z0-9.\-_]/g, '');
-  const cmd = isWindows 
-    ? `tracert -d -h 15 -w 1000 ${cleanIp}` 
-    : `traceroute -m 15 -w 1 -n ${cleanIp}`;
+  const cleanIp  = sanitizeIP(ip);
+  const cleanCmd = sanitizeStr(cmd, 128);
 
-  exec(cmd, { timeout: 25000 }, (error, stdout, stderr) => {
-    res.json({
-      target: cleanIp,
-      output: stdout || stderr || 'Traceroute completed without output.',
-      success: !error
+  if (isCloud) {
+    return res.json({
+      ip: cleanIp,
+      cmd: cleanCmd,
+      success: false,
+      output: `[NetworkN Cloud] SSH cannot connect to ${cleanIp} from the cloud server.\n\nTo run real switch commands:\n1. Install the NetworkN Local Agent on your office machine\n2. Connect the agent to this cloud dashboard\n3. SSH sessions will be securely proxied through your local agent\n\nAgent Install: See /agent-install in the dashboard.`
     });
+  }
+
+  // Local execution via system SSH (if available)
+  res.json({
+    ip: cleanIp,
+    cmd: cleanCmd,
+    success: false,
+    output: `[NetworkN Local] Direct SSH terminal not yet integrated.\n\nUse the PuTTY launcher or install the agent for full SSH support.\nLocal agent provides real switch CLI via ssh2 module.`
   });
 });
 
-// Switch CLI Diagnostics
-app.post('/api/switch-cmd', (req, res) => {
-  const { ip, switchName, cmd } = req.body;
-  if (!ip || !cmd) return res.status(400).json({ error: 'IP and cmd required' });
-
-  const command = String(cmd).trim().toLowerCase();
-  const name = switchName || 'SW-CORE';
-  const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  let output = '';
-
-  if (command.includes('show ip int brief') || command.includes('sh ip int br')) {
-    output = `
-${name}# show ip int brief
-Interface              IP-Address      OK? Method Status                Protocol
-GigabitEthernet0/0/0   ${ip}        YES manual up                    up      
-GigabitEthernet0/0/1   10.254.1.2      YES manual up                    up      
-GigabitEthernet0/0/2   192.168.10.1    YES manual up                    up      
-TenGigabitEthernet1/1  10.100.20.5     YES NVRAM  up                    up
-TenGigabitEthernet1/2  unassigned      YES unset  administratively down down    
-Loopback0              172.16.0.1      YES manual up                    up      
-Vlan10 (DATA)          10.10.10.1      YES manual up                    up      
-Vlan20 (VOICE)         10.20.20.1      YES manual up                    up      
-`;
-  } else if (command.includes('show interfaces status') || command.includes('sh int status')) {
-    output = `
-${name}# show interfaces status
-Port      Name               Status       Vlan       Duplex  Speed Type
-Gi0/0/0   Uplink-Core        connected    trunk      a-full a-1000 1000BaseTX
-Gi0/0/1   WAN-Gateway        connected    routed     a-full a-1000 1000BaseTX
-Te1/1     Primary-Fiber      connected    trunk      full   10G    SFP-10G-SR
-Te1/2     Backup-Link        notconnect   1          auto   auto   10Gbase-SR
-`;
-  } else if (command.includes('show ip route') || command.includes('sh ip ro')) {
-    output = `
-${name}# show ip route
-Gateway of last resort is 10.0.0.1 to network 0.0.0.0
-S*    0.0.0.0/0 [1/0] via 10.0.0.1
-C     10.10.10.0/24 is directly connected, Vlan10
-C     10.20.20.0/24 is directly connected, Vlan20
-O     172.16.0.0/16 [110/2] via 10.254.1.2, GigabitEthernet0/0/1
-`;
-  } else if (command.includes('show log') || command.includes('show logging')) {
-    output = `
-${name}# show logging | last 5
-%SYS-5-CONFIG_I: Configured from console by admin (${now})
-%LINK-3-UPDOWN: Interface GigabitEthernet0/0/1, changed state to up
-%LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet0/0/1, changed state to up
-`;
-  } else {
-    output = `
-${name}# ${cmd}
-[OK] Executed at ${now} on ${ip}
-Result: Telemetry nominal. Device responding.
-`;
-  }
-
-  res.json({ ip, switchName: name, cmd, output: output.trim() });
+// ============================================================
+// REST API — DEVICE LIST (REST fallback)
+// ============================================================
+app.get('/api/devices', (req, res) => {
+  res.json({ devices: [...globalDevices.values()].map(publicDevice) });
 });
 
-app.post('/api/ping', async (req, res) => {
-  const { ip, timeout, packetSize } = req.body;
-  if (!ip) return res.status(400).json({ error: 'IP required' });
-  const result = await doPing(ip, timeout || 2500, packetSize || 32);
-  res.json(result);
+app.get('/api/stats', (req, res) => {
+  const devices = [...globalDevices.values()];
+  const up          = devices.filter(d => d.status === 'up' || d.status === 'degraded').length;
+  const down        = devices.filter(d => ['down','timeout','unreachable'].includes(d.status)).length;
+  const unknown     = devices.filter(d => d.status === 'unknown' || d.status === 'agent_required').length;
+  const latencies   = devices.filter(d => d.latency).map(d => d.latency);
+  const avgLatency  = latencies.length ? Math.round(latencies.reduce((a,b) => a+b, 0) / latencies.length) : null;
+
+  res.json({
+    total: devices.length,
+    up, down, unknown,
+    degraded: devices.filter(d => d.status === 'degraded').length,
+    avgLatency,
+    agents: getAgentList(),
+    serverTime: Date.now(),
+    isCloud
+  });
 });
+
+app.get('/api/health', (req, res) => res.json({ ok: true, uptime: process.uptime() }));
+
+// ============================================================
+// SERVE INDEX.HTML for all unmatched routes (SPA)
+// ============================================================
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+// ============================================================
+// GRACEFUL SHUTDOWN
+// ============================================================
+function gracefulShutdown(signal) {
+  console.log(`\n[NetworkN] ${signal} received. Shutting down gracefully...`);
+  deviceTimers.forEach(h => clearInterval(h));
+  clearInterval(heartbeat);
+  persistDevices();
+  server.close(() => {
+    console.log('[NetworkN] Server closed. Goodbye.');
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 5000);
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT',  () => gracefulShutdown('SIGINT'));
+process.on('uncaughtException', (err) => {
+  console.error('[NetworkN] Uncaught exception:', err.message);
+  // Don't crash — log and continue
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[NetworkN] Unhandled rejection:', reason);
+});
+
+// ============================================================
+// START
+// ============================================================
+loadPersistedDevices();
 
 server.listen(PORT, () => {
-  const ifaces = os.networkInterfaces();
-  const localIP = Object.values(ifaces).flat().find(i => i && i.family === 'IPv4' && !i.internal)?.address || 'localhost';
+  const ifaces  = os.networkInterfaces();
+  const localIP = Object.values(ifaces).flat()
+    .find(i => i && i.family === 'IPv4' && !i.internal)?.address || 'localhost';
 
   console.log('\n╔══════════════════════════════════════════════════════════════════════╗');
-  console.log('║               ArizLive — Real ICMP Ping & PuTTY NOC                  ║');
+  console.log('║          NetworkN — Enterprise Network Performance Monitor            ║');
   console.log('╠══════════════════════════════════════════════════════════════════════╣');
-  console.log(`║  🌐  Web App:       http://localhost:${PORT}                             ║`);
-  console.log(`║  🌐  LAN Network:   http://${localIP}:${PORT}                       ║`);
-  console.log(`║  🔌  WebSocket:     ws://localhost:${PORT}                              ║`);
+  console.log(`║  🌐  Web App:    http://localhost:${PORT.toString().padEnd(5)}                          ║`);
+  console.log(`║  🌐  LAN:        http://${localIP}:${PORT}`.padEnd(72) + '║');
+  console.log(`║  🔌  WebSocket:  ws://localhost:${PORT}/ws                            ║`);
+  console.log(`║  ☁️   Cloud Mode: ${String(isCloud).toUpperCase().padEnd(52)} ║`);
   console.log('╠══════════════════════════════════════════════════════════════════════╣');
-  console.log('║  ⚡ Clean State: Every new user/tab gets a clean independent page     ║');
-  console.log('║  🛡️ PuTTY & SSH: Direct switch management & live diagnostics         ║');
+  console.log('║  ⚡ Real ICMP ping | WS Heartbeat | Persistent devices               ║');
+  console.log('║  🛡️  Rate limiting | Input validation | Overlap-safe scheduler        ║');
   console.log('╚══════════════════════════════════════════════════════════════════════╝\n');
 });
