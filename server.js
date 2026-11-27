@@ -13,7 +13,7 @@ const express      = require('express');
 const http         = require('http');
 const path         = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
-const { exec, spawn } = require('child_process');
+const { exec, execFile } = require('child_process');
 const os           = require('os');
 const crypto       = require('crypto');
 const fs           = require('fs');
@@ -125,14 +125,22 @@ function sanitizeStr(s, maxLen = 64) {
 }
 
 // ============================================================
-// REAL ICMP PING ENGINE
+// REAL ICMP PING ENGINE (execFile - no shell injection)
 // ============================================================
-function buildPingCmd(ip, timeoutMs, packetSize) {
+let pingAvailable = true;
+execFile('ping', isWindows ? ['-n', '1', '127.0.0.1'] : ['-c', '1', '127.0.0.1'], { timeout: 3000 }, (err) => {
+  if (err && err.code === 'ENOENT') {
+    pingAvailable = false;
+    console.warn('[PING] ping binary not found on this system!');
+  }
+});
+
+function buildPingArgs(ip, timeoutMs, packetSize) {
   const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
   if (isWindows) {
-    return `ping -n 1 -w ${timeoutMs} -l ${packetSize} ${ip}`;
+    return ['-n', '1', '-w', String(timeoutMs), '-l', String(packetSize), ip];
   }
-  return `ping -c 1 -W ${timeoutSec} -s ${packetSize} ${ip}`;
+  return ['-n', '-c', '1', '-W', String(timeoutSec), '-s', String(packetSize), ip];
 }
 
 function parsePingOutput(stdout, stderr, elapsed) {
@@ -203,14 +211,24 @@ function doPing(ip, timeoutMs = 2500, packetSize = 32) {
     }
 
     inFlightPings.add(key);
-    const cmd = buildPingCmd(rawIp, timeoutMs, packetSize);
-    const t0  = Date.now();
+    const args = buildPingArgs(rawIp, timeoutMs, packetSize);
+    const t0   = Date.now();
 
-    exec(cmd, { timeout: timeoutMs + 3000 }, (error, stdout, stderr) => {
+    execFile('ping', args, { timeout: timeoutMs + 3000 }, (error, stdout, stderr) => {
       inFlightPings.delete(key);
       const elapsed = Date.now() - t0;
       const errStr = (stderr || '') + (error ? error.message : '');
-      if (errStr.includes('not found') || errStr.includes('Operation not permitted') || errStr.includes('socket:')) {
+      if (error && error.code === 'ENOENT') {
+        pingAvailable = false;
+        return resolve({
+          status: 'down',
+          reason: 'PING_BINARY_MISSING',
+          latency: null,
+          loss: 100,
+          rawLine: 'ping binary not found on server.'
+        });
+      }
+      if (errStr.includes('Operation not permitted') || errStr.includes('socket:')) {
         return resolve({
           status: 'down',
           reason: 'ICMP_NOT_PERMITTED_ON_CLOUD',
@@ -219,7 +237,7 @@ function doPing(ip, timeoutMs = 2500, packetSize = 32) {
           rawLine: 'Cloud host blocks raw ICMP. Use Local Agent for real ICMP ping.'
         });
       }
-      const result  = parsePingOutput(stdout || '', stderr || '', elapsed);
+      const result = parsePingOutput(stdout || '', stderr || '', elapsed);
       resolve(result);
     });
   });
@@ -849,7 +867,19 @@ app.get('/api/stats', (req, res) => {
   });
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true, uptime: process.uptime() }));
+app.get('/api/health', (req, res) => {
+  const devices = getAllDevicesFlat();
+  res.json({
+    ok: true,
+    pingAvailable,
+    monitoringStatus: 'active',
+    activeMonitoringCount: devices.length,
+    wsClients: clientSockets.size,
+    agents: getAgentList().length,
+    uptime: process.uptime(),
+    isCloud
+  });
+});
 
 // ============================================================
 // SERVE INDEX.HTML for all unmatched routes (SPA)
