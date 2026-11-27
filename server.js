@@ -216,49 +216,31 @@ function doPing(ip, timeoutMs = 2500, packetSize = 32) {
 }
 
 // ============================================================
-// DEVICE / SESSION STORE (global, persistent across tabs)
+// DEVICE / SESSION STORE (per-tab isolated sessions)
 // ============================================================
-let globalDevices = new Map();  // id → device object
+const sessionWorkspaces = new Map(); // sessionId -> Map(id -> device)
 let idCounter = 0;
 
-function loadPersistedDevices() {
-  const list = loadDevices();
-  list.forEach(d => {
-    const id = ++idCounter;
-    d.id = id;
-    d.status    = 'unknown';
-    d.latency   = null;
-    d.minLatency = null;
-    d.maxLatency = null;
-    d.avgLatency = null;
-    d.jitter    = 0;
-    d.loss      = 0;
-    d.history   = [];
-    d.checks    = 0;
-    d.downSince = null;
-    d.upSince   = null;
-    d.lastCheck = null;
-    d.uptime    = 100;
-    d._pingRunning = false;
-    globalDevices.set(id, d);
-    scheduleDevice(id);
-  });
-  console.log(`[DB] Loaded ${globalDevices.size} persisted devices.`);
+function getSessionDevices(sessionId) {
+  if (!sessionWorkspaces.has(sessionId)) {
+    sessionWorkspaces.set(sessionId, new Map());
+  }
+  return sessionWorkspaces.get(sessionId);
 }
 
-function persistDevices() {
-  const list = [...globalDevices.values()].map(d => ({
-    name: d.name, ip: d.ip, sw: d.sw, type: d.type, location: d.location,
-    timeout: d.timeout, interval: d.interval, packetSize: d.packetSize,
-    agentId: d.agentId
-  }));
-  saveDevices(list);
+function findDeviceById(id) {
+  for (const [sessionId, map] of sessionWorkspaces.entries()) {
+    if (map.has(id)) return { sessionId, device: map.get(id), map };
+  }
+  return null;
 }
 
-function addDevice(payload) {
+function addDevice(sessionId, payload) {
+  const map = getSessionDevices(sessionId);
   const id = ++idCounter;
   const device = {
     id,
+    sessionId,
     name:       sanitizeStr(payload.name || payload.ip, 64),
     ip:         sanitizeIP(payload.ip),
     sw:         sanitizeStr(payload.sw || '', 32),
@@ -267,8 +249,7 @@ function addDevice(payload) {
     timeout:    Math.min(Number(payload.timeout) || 2500, 10000),
     interval:   Math.max(Number(payload.interval) || 5000, 2000),
     packetSize: Number(payload.packetSize) || 32,
-    agentId:    payload.agentId || null,  // null = cloud ping; string = local agent
-    // Runtime fields
+    agentId:    payload.agentId || null,
     status:     'unknown',
     reason:     '',
     latency:    null,
@@ -287,26 +268,42 @@ function addDevice(payload) {
     _pingRunning: false,
     _intervalHandle: null
   };
-  globalDevices.set(id, device);
-  scheduleDevice(id);
-  persistDevices();
+  map.set(id, device);
+  if (device.agentId) {
+    sendToAgent(device.agentId, { type: 'ADD_DEVICE', device: publicDevice(device) });
+  } else {
+    scheduleDevice(sessionId, id);
+  }
   return device;
 }
 
-function removeDevice(id) {
-  const d = globalDevices.get(id);
+function removeDevice(sessionId, id) {
+  const map = getSessionDevices(sessionId);
+  const d = map.get(id);
   if (d) {
-    if (d._intervalHandle) clearInterval(d._intervalHandle);
-    globalDevices.delete(id);
-    persistDevices();
+    if (deviceTimers.has(id)) {
+      clearInterval(deviceTimers.get(id));
+      deviceTimers.delete(id);
+    }
+    if (d.agentId) {
+      sendToAgent(d.agentId, { type: 'REMOVE_DEVICE', id });
+    }
+    map.delete(id);
   }
 }
 
-function clearAllDevices() {
-  globalDevices.forEach(d => { if (d._intervalHandle) clearInterval(d._intervalHandle); });
-  globalDevices.clear();
-  idCounter = 0;
-  persistDevices();
+function clearAllDevices(sessionId) {
+  const map = getSessionDevices(sessionId);
+  map.forEach((d, id) => {
+    if (deviceTimers.has(id)) {
+      clearInterval(deviceTimers.get(id));
+      deviceTimers.delete(id);
+    }
+    if (d.agentId) {
+      sendToAgent(d.agentId, { type: 'REMOVE_DEVICE', id });
+    }
+  });
+  map.clear();
 }
 
 // ============================================================
@@ -314,12 +311,13 @@ function clearAllDevices() {
 // ============================================================
 const deviceTimers = new Map();  // id → handle
 
-async function runPingForDevice(id) {
-  const device = globalDevices.get(id);
+async function runPingForDevice(sessionId, id) {
+  const map = getSessionDevices(sessionId);
+  const device = map.get(id);
   if (!device) return;
   if (device._pingRunning) return;  // overlap guard
 
-  // If device is assigned to a local agent, skip cloud ping
+  // If device is assigned to a local agent, forward PING_NOW or skip cloud ping
   if (device.agentId) return;
 
   // If this is a cloud host, skip ping for private IPs on cloud
@@ -327,7 +325,7 @@ async function runPingForDevice(id) {
     device.status  = 'agent_required';
     device.reason  = 'Private IP — assign a Local Agent';
     device.lastCheck = Date.now();
-    broadcastAll({ type: 'DEVICE_UPDATE', device: publicDevice(device) });
+    broadcastToSession(sessionId, { type: 'DEVICE_UPDATE', device: publicDevice(device) });
     return;
   }
 
@@ -351,8 +349,8 @@ async function runPingForDevice(id) {
       if (device.maxLatency === null || result.latency > device.maxLatency) device.maxLatency = result.latency;
 
       if (device.history.length > 0) {
-        const prev = device.history[device.history.length - 1];
-        device.jitter = Math.abs(result.latency - prev);
+        const prevLat = device.history[device.history.length - 1];
+        if (prevLat !== null) device.jitter = Math.abs(result.latency - prevLat);
       }
       device.history.push(result.latency);
     } else {
@@ -377,16 +375,16 @@ async function runPingForDevice(id) {
     if (isNowDown && !wasDown) {
       device.downSince = Date.now();
       device.upSince   = null;
-      broadcastAll({ type: 'ALERT', alert: { kind: 'DOWN', device: publicDevice(device), ts: Date.now() } });
+      broadcastToSession(sessionId, { type: 'ALERT', alert: { kind: 'DOWN', device: publicDevice(device), ts: Date.now() } });
     } else if (!isNowDown && wasDown) {
       device.upSince   = Date.now();
       device.downSince = null;
-      broadcastAll({ type: 'ALERT', alert: { kind: 'RECOVERED', device: publicDevice(device), ts: Date.now() } });
+      broadcastToSession(sessionId, { type: 'ALERT', alert: { kind: 'RECOVERED', device: publicDevice(device), ts: Date.now() } });
     }
 
     // High latency alert
     if (result.latency && result.latency > 200 && prev !== 'degraded') {
-      broadcastAll({ type: 'ALERT', alert: { kind: 'HIGH_LATENCY', device: publicDevice(device), latency: result.latency, ts: Date.now() } });
+      broadcastToSession(sessionId, { type: 'ALERT', alert: { kind: 'HIGH_LATENCY', device: publicDevice(device), latency: result.latency, ts: Date.now() } });
     }
 
   } catch (err) {
@@ -396,11 +394,12 @@ async function runPingForDevice(id) {
   }
 
   device._pingRunning = false;
-  broadcastAll({ type: 'DEVICE_UPDATE', device: publicDevice(device) });
+  broadcastToSession(sessionId, { type: 'DEVICE_UPDATE', device: publicDevice(device) });
 }
 
-function scheduleDevice(id) {
-  const device = globalDevices.get(id);
+function scheduleDevice(sessionId, id) {
+  const map = getSessionDevices(sessionId);
+  const device = map.get(id);
   if (!device) return;
 
   // Clear any existing timer
@@ -410,9 +409,9 @@ function scheduleDevice(id) {
   }
 
   // Immediate first ping
-  runPingForDevice(id);
+  runPingForDevice(sessionId, id);
 
-  const handle = setInterval(() => runPingForDevice(id), device.interval);
+  const handle = setInterval(() => runPingForDevice(sessionId, id), device.interval);
   deviceTimers.set(id, handle);
 }
 
@@ -426,6 +425,23 @@ function publicDevice(d) {
 // LOCAL AGENT SUPPORT
 // ============================================================
 const agents = new Map();   // agentId → { ws, lastSeen, label }
+
+function sendToAgent(agentId, msgObj) {
+  const agent = agents.get(agentId);
+  if (agent && agent.ws && agent.ws.readyState === WebSocket.OPEN) {
+    agent.ws.send(JSON.stringify(msgObj));
+  }
+}
+
+function getDevicesForAgent(agentId) {
+  const list = [];
+  for (const map of sessionWorkspaces.values()) {
+    for (const d of map.values()) {
+      if (d.agentId === agentId) list.push(publicDevice(d));
+    }
+  }
+  return list;
+}
 
 function handleAgentMessage(ws, msg) {
   const agentId = msg.agentId;
@@ -443,16 +459,19 @@ function handleAgentMessage(ws, msg) {
     ws.agentId = agentId;
     ws.isAgent = true;
     ws.send(JSON.stringify({ type: 'AGENT_REGISTERED', agentId }));
-    console.log(`[AGENT] Registered: ${agentId} (${msg.label})`);
+    // Push any already-assigned devices to this agent
+    const assigned = getDevicesForAgent(agentId);
+    ws.send(JSON.stringify({ type: 'ASSIGN_DEVICES', devices: assigned }));
+    console.log(`[AGENT] Registered: ${agentId} (${msg.label}), assigned ${assigned.length} devices`);
     broadcastAll({ type: 'AGENT_STATUS', agents: getAgentList() });
     return;
   }
 
   if (msg.type === 'PING_RESULT') {
     // Agent sends back actual ICMP result for a private device
-    const deviceId = msg.deviceId;
-    const device = globalDevices.get(deviceId);
-    if (!device) return;
+    const found = findDeviceById(msg.deviceId);
+    if (!found) return;
+    const { sessionId, device } = found;
 
     const prev = device.status;
     device.status    = msg.result.status;
@@ -484,14 +503,14 @@ function handleAgentMessage(ws, msg) {
     const wasDown   = ['down','timeout','unreachable','unknown'].includes(prev);
     if (isNowDown && !wasDown) {
       device.downSince = Date.now();
-      broadcastAll({ type: 'ALERT', alert: { kind: 'DOWN', device: publicDevice(device), ts: Date.now() } });
+      broadcastToSession(sessionId, { type: 'ALERT', alert: { kind: 'DOWN', device: publicDevice(device), ts: Date.now() } });
     } else if (!isNowDown && wasDown) {
       device.upSince = Date.now();
       device.downSince = null;
-      broadcastAll({ type: 'ALERT', alert: { kind: 'RECOVERED', device: publicDevice(device), ts: Date.now() } });
+      broadcastToSession(sessionId, { type: 'ALERT', alert: { kind: 'RECOVERED', device: publicDevice(device), ts: Date.now() } });
     }
 
-    broadcastAll({ type: 'DEVICE_UPDATE', device: publicDevice(device) });
+    broadcastToSession(sessionId, { type: 'DEVICE_UPDATE', device: publicDevice(device) });
     agents.get(agentId) && (agents.get(agentId).lastSeen = Date.now());
   }
 }
@@ -547,10 +566,9 @@ wss.on('connection', (ws, req) => {
     clientSockets.delete(ws);
   });
 
-  // Send initial state
+  // Wait for INIT_SESSION from client before sending session devices
   ws.send(JSON.stringify({
-    type: 'INIT',
-    devices: [...globalDevices.values()].map(publicDevice),
+    type: 'CONNECTED',
     agents: getAgentList(),
     isCloud,
     serverTime: Date.now()
@@ -580,52 +598,87 @@ function broadcastAll(msgObj) {
   });
 }
 
+function broadcastToSession(sessionId, msgObj) {
+  const json = JSON.stringify(msgObj);
+  clientSockets.forEach(ws => {
+    if (ws.readyState === WebSocket.OPEN && !ws.isAgent && ws.sessionId === sessionId) {
+      ws.send(json);
+    }
+  });
+}
+
 // ============================================================
 // WS CLIENT MESSAGE HANDLER
 // ============================================================
 function handleClientMsg(ws, data) {
+  const sessionId = data.sessionId || ws.sessionId;
+
+  if (data.type === 'INIT_SESSION') {
+    if (!data.sessionId) return;
+    ws.sessionId = data.sessionId;
+    const map = getSessionDevices(data.sessionId);
+    ws.send(JSON.stringify({
+      type: 'INIT',
+      sessionId: data.sessionId,
+      devices: [...map.values()].map(publicDevice),
+      agents: getAgentList(),
+      isCloud,
+      serverTime: Date.now()
+    }));
+    return;
+  }
+
+  if (!sessionId) return;
+
   switch (data.type) {
     case 'ADD_DEVICE': {
-      const device = addDevice(data.payload || {});
-      broadcastAll({ type: 'DEVICE_ADDED', device: publicDevice(device) });
+      const device = addDevice(sessionId, data.payload || {});
+      broadcastToSession(sessionId, { type: 'DEVICE_ADDED', device: publicDevice(device) });
       break;
     }
     case 'REMOVE_DEVICE': {
-      removeDevice(Number(data.id));
-      broadcastAll({ type: 'DEVICE_REMOVED', id: Number(data.id) });
+      removeDevice(sessionId, Number(data.id));
+      broadcastToSession(sessionId, { type: 'DEVICE_REMOVED', id: Number(data.id) });
       break;
     }
     case 'PING_NOW': {
+      const map = getSessionDevices(sessionId);
       if (data.id === 'all') {
-        [...globalDevices.keys()].forEach(id => runPingForDevice(id));
+        map.forEach((d, id) => {
+          if (d.agentId) sendToAgent(d.agentId, { type: 'PING_NOW', id });
+          else runPingForDevice(sessionId, id);
+        });
       } else if (data.id) {
-        runPingForDevice(Number(data.id));
+        const id = Number(data.id);
+        const d = map.get(id);
+        if (d && d.agentId) sendToAgent(d.agentId, { type: 'PING_NOW', id });
+        else runPingForDevice(sessionId, id);
       }
       break;
     }
     case 'CLEAR_ALL': {
-      clearAllDevices();
-      broadcastAll({ type: 'ALL_CLEARED' });
+      clearAllDevices(sessionId);
+      broadcastToSession(sessionId, { type: 'ALL_CLEARED' });
       break;
     }
     case 'BULK_ADD': {
       const added = [];
       (data.devices || []).forEach(p => {
-        const device = addDevice(p);
+        const device = addDevice(sessionId, p);
         added.push(publicDevice(device));
       });
-      broadcastAll({ type: 'BULK_ADDED', devices: added });
+      broadcastToSession(sessionId, { type: 'BULK_ADDED', devices: added });
       break;
     }
     case 'UPDATE_DEVICE': {
-      const d = globalDevices.get(Number(data.id));
+      const map = getSessionDevices(sessionId);
+      const d = map.get(Number(data.id));
       if (d && data.payload) {
         if (data.payload.name)     d.name     = sanitizeStr(data.payload.name);
         if (data.payload.type)     d.type     = sanitizeStr(data.payload.type);
         if (data.payload.location) d.location = sanitizeStr(data.payload.location);
         if (data.payload.agentId !== undefined) d.agentId = data.payload.agentId;
-        persistDevices();
-        broadcastAll({ type: 'DEVICE_UPDATED', device: publicDevice(d) });
+        broadcastToSession(sessionId, { type: 'DEVICE_UPDATED', device: publicDevice(d) });
       }
       break;
     }
@@ -755,12 +808,20 @@ app.post('/api/switch-cmd', rateLimit(1000), (req, res) => {
 // ============================================================
 // REST API — DEVICE LIST (REST fallback)
 // ============================================================
+function getAllDevicesFlat() {
+  const list = [];
+  for (const map of sessionWorkspaces.values()) {
+    for (const d of map.values()) list.push(d);
+  }
+  return list;
+}
+
 app.get('/api/devices', (req, res) => {
-  res.json({ devices: [...globalDevices.values()].map(publicDevice) });
+  res.json({ devices: getAllDevicesFlat().map(publicDevice) });
 });
 
 app.get('/api/stats', (req, res) => {
-  const devices = [...globalDevices.values()];
+  const devices = getAllDevicesFlat();
   const up          = devices.filter(d => d.status === 'up' || d.status === 'degraded').length;
   const down        = devices.filter(d => ['down','timeout','unreachable'].includes(d.status)).length;
   const unknown     = devices.filter(d => d.status === 'unknown' || d.status === 'agent_required').length;
@@ -794,7 +855,6 @@ function gracefulShutdown(signal) {
   console.log(`\n[NetworkN] ${signal} received. Shutting down gracefully...`);
   deviceTimers.forEach(h => clearInterval(h));
   clearInterval(heartbeat);
-  persistDevices();
   server.close(() => {
     console.log('[NetworkN] Server closed. Goodbye.');
     process.exit(0);
@@ -815,8 +875,6 @@ process.on('unhandledRejection', (reason) => {
 // ============================================================
 // START
 // ============================================================
-loadPersistedDevices();
-
 server.listen(PORT, () => {
   const ifaces  = os.networkInterfaces();
   const localIP = Object.values(ifaces).flat()

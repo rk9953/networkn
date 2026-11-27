@@ -892,6 +892,16 @@ Firewall-01, 192.168.254.254, Firewall, DC-Main"></textarea>
 // ============================================================
 // STATE
 // ============================================================
+function getOrCreateTabSession() {
+  let s = sessionStorage.getItem('networkn_session_id');
+  if (!s) {
+    s = 'sess_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
+    sessionStorage.setItem('networkn_session_id', s);
+  }
+  return s;
+}
+
+let sessionId   = getOrCreateTabSession();
 let ws          = null;
 let wsOnline    = false;
 let devices     = {};      // id → device object
@@ -921,6 +931,7 @@ function connect() {
       wsOnline = true;
       setWsStatus(true);
       document.getElementById('add-btn').disabled = false;
+      ws.send(JSON.stringify({ type: 'INIT_SESSION', sessionId }));
       addAlertRow('info', 'NetworkN', '—', 'Connected to server. Real ICMP monitoring active.');
     };
 
@@ -943,7 +954,7 @@ function connect() {
 }
 
 function wsSend(obj) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...obj, sessionId }));
 }
 
 function setWsStatus(online) {
