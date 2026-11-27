@@ -154,10 +154,10 @@ function parsePingOutput(stdout, stderr, elapsed) {
   const isHardFail    = output.includes('General failure') ||
                         output.includes('Transmit failed');
 
-  if (isNotFound)    return { status: 'down', reason: 'HOST_NOT_FOUND', latency: null, loss: 100 };
-  if (isUnreachable) return { status: 'unreachable', reason: 'UNREACHABLE', latency: null, loss: 100 };
-  if (isTimeout)     return { status: 'timeout', reason: 'TIMEOUT', latency: null, loss: 100 };
-  if (isHardFail)    return { status: 'down', reason: 'TRANSMIT_FAILED', latency: null, loss: 100 };
+  if (isNotFound)    return { status: 'down', reason: 'HOST_NOT_FOUND', latency: null, loss: 100, rawLine: `Ping request could not find host.` };
+  if (isUnreachable) return { status: 'unreachable', reason: 'UNREACHABLE', latency: null, loss: 100, rawLine: `Reply: Destination host unreachable.` };
+  if (isTimeout)     return { status: 'timeout', reason: 'TIMEOUT', latency: null, loss: 100, rawLine: `Request timed out.` };
+  if (isHardFail)    return { status: 'down', reason: 'TRANSMIT_FAILED', latency: null, loss: 100, rawLine: `PING: transmit failed. General failure.` };
 
   // --- Extract latency ---
   let latency = null;
@@ -183,7 +183,8 @@ function parsePingOutput(stdout, stderr, elapsed) {
   if (loss >= 100) return { status: 'timeout', reason: 'PACKET_LOSS_100', latency: null, loss: 100 };
 
   const status = latency > 300 ? 'degraded' : 'up';
-  return { status, reason: 'OK', latency, loss };
+  const replyLine = output.split(/\r?\n/).find(l => /reply from|bytes from/i.test(l)) || `Reply: bytes=32 time=${latency}ms`;
+  return { status, reason: 'OK', latency, loss, rawLine: replyLine.trim() };
 }
 
 // Guard: track in-flight pings to prevent overlaps

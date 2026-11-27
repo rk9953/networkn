@@ -497,6 +497,26 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:1
         </div>
       </div>
 
+      <!-- Live Monitored Devices on Overview -->
+      <div class="panel panel-body-np">
+        <div class="panel-head">
+          <div class="panel-head-left"><i class="fa-solid fa-wave-square text-cyan"></i> Monitored Devices (Live)</div>
+          <button class="btn btn-ghost btn-xs" onclick="showView('monitoring')">Full View <i class="fa-solid fa-arrow-right"></i></button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Device Name</th><th>IP Address</th><th>Type</th><th>Status</th><th>Latency</th><th>Loss</th><th>Uptime %</th><th>Last Check</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ov-tbody">
+              <tr><td colspan="9" class="empty-state" style="padding:1.5rem;"><span>No devices yet. Add an IP above to start real-time ICMP ping.</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- Live Alerts Feed + Chart row -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;">
         <div class="panel">
@@ -701,16 +721,18 @@ body{font-family:var(--font);background:var(--bg);color:var(--text);min-height:1
     <!-- ======== PING DIAGNOSTICS ======== -->
     <section class="view" id="view-ping">
       <div class="panel">
-        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-crosshairs text-cyan"></i> Ping Diagnostics</div></div>
+        <div class="panel-head"><div class="panel-head-left"><i class="fa-solid fa-crosshairs text-cyan"></i> Ping Diagnostics (CMD Style)</div></div>
         <div class="panel-body">
           <div class="add-form mb-sm">
             <div class="fld"><label>Target IP</label><input type="text" id="ping-ip" class="inp w180" placeholder="8.8.8.8" onkeydown="if(event.key==='Enter')runPingDiag()"></div>
             <div class="fld"><label>Timeout (ms)</label><input type="number" id="ping-timeout" class="inp w90" value="2500"></div>
             <div class="fld"><label>Packet Size</label><select id="ping-pkt" class="inp w90"><option value="32" selected>32B</option><option value="64">64B</option><option value="512">512B</option><option value="1472">1472B</option></select></div>
-            <button class="btn btn-cyan" onclick="runPingDiag()"><i class="fa-solid fa-play"></i> Ping</button>
+            <button class="btn btn-cyan" onclick="runPingDiag()"><i class="fa-solid fa-play"></i> Ping Once</button>
+            <button class="btn btn-green" id="ping-t-start" onclick="startContinuousPing()"><i class="fa-solid fa-infinity"></i> Continuous Ping (-t)</button>
+            <button class="btn btn-red" id="ping-t-stop" onclick="stopContinuousPing()" style="display:none;"><i class="fa-solid fa-stop"></i> Stop</button>
           </div>
-          <div class="ping-results" id="ping-output">NetworkN Ping Diagnostics Ready.
-Enter an IP and click Ping to perform a real ICMP check.</div>
+          <div class="ping-results" id="ping-output" style="min-height:220px;">NetworkN Ping Diagnostics Ready.
+Enter an IP and click "Ping Once" or "Continuous Ping (-t)" for real-time CMD-style ICMP output.</div>
         </div>
       </div>
     </section>
@@ -1151,7 +1173,35 @@ function renderTable() {
 
   if (!list.length) {
     tbody.innerHTML = `<tr><td colspan="12"><div class="empty-state"><i class="fa-solid fa-satellite-dish"></i><span>No devices match your filter.</span></div></td></tr>`;
+    const ov = document.getElementById('ov-tbody');
+    if (ov) ov.innerHTML = `<tr><td colspan="9" class="empty-state" style="padding:1.5rem;"><span>No devices yet. Add an IP above to start real-time ICMP ping.</span></td></tr>`;
     return;
+  }
+
+  const ov = document.getElementById('ov-tbody');
+  if (ov) {
+    ov.innerHTML = list.map(d => {
+      const badgeCls = statusBadge(d.status);
+      const latTxt   = d.latency !== null ? d.latency + 'ms' : (d.status === 'unknown' ? '—' : 'TIMEOUT');
+      const lastTxt  = d.lastCheck ? new Date(d.lastCheck).toLocaleTimeString() : '—';
+      return `<tr>
+        <td class="fw700">${d.name}</td>
+        <td class="text-mono text-cyan" style="font-size:0.78rem;">${d.ip}</td>
+        <td class="text-muted">${d.type || '—'}</td>
+        <td>${badgeCls}</td>
+        <td class="text-mono" style="color:${latColor(d.latency,d.status)};font-size:0.8rem;">${latTxt}</td>
+        <td class="text-mono" style="color:${d.loss > 0 ? 'var(--red)' : 'var(--green)'};font-size:0.78rem;">${d.loss ?? 0}%</td>
+        <td class="text-mono" style="font-size:0.78rem;">${d.uptime !== null ? d.uptime + '%' : '—'}</td>
+        <td class="text-mono text-muted" style="font-size:0.72rem;">${lastTxt}</td>
+        <td>
+          <div class="row-actions">
+            <button class="btn btn-ghost btn-xs" onclick="pingNow(${d.id})" title="Ping Now"><i class="fa-solid fa-rotate"></i></button>
+            <button class="btn btn-ghost btn-xs" onclick="openCmdPing('${d.ip}')" title="CMD Ping (-t)"><i class="fa-solid fa-crosshairs"></i></button>
+            <button class="btn btn-xs" style="background:rgba(239,68,68,0.1);color:var(--red);" onclick="removeDevice(${d.id})" title="Remove"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
   }
 
   tbody.innerHTML = list.map(d => {
@@ -1519,6 +1569,52 @@ function saveTopology() {
 // ============================================================
 // PING DIAGNOSTICS
 // ============================================================
+let continuousPingTimer = null;
+
+function openCmdPing(ip) {
+  document.getElementById('ping-ip').value = ip;
+  showView('ping');
+  startContinuousPing();
+}
+
+function startContinuousPing() {
+  const ip = document.getElementById('ping-ip').value.trim();
+  if (!ip) { toast('Enter an IP.', 'error'); return; }
+  stopContinuousPing();
+  const out = document.getElementById('ping-output');
+  out.textContent = `Pinging ${ip} with 32 bytes of data:\n`;
+  document.getElementById('ping-t-start').style.display = 'none';
+  document.getElementById('ping-t-stop').style.display = '';
+
+  const tick = async () => {
+    const timeout = document.getElementById('ping-timeout').value || 2500;
+    const pkt     = document.getElementById('ping-pkt').value || 32;
+    try {
+      const r = await fetch('/api/ping', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ip, timeout: Number(timeout), packetSize: Number(pkt) }) });
+      const d = await r.json();
+      const ts = new Date().toLocaleTimeString();
+      const line = d.rawLine || (d.latency !== null ? `Reply from ${ip}: bytes=${pkt} time=${d.latency}ms` : `${d.reason || 'Request timed out.'}`);
+      out.textContent += `[${ts}] ${line}\n`;
+      out.scrollTop = out.scrollHeight;
+    } catch(e) {
+      out.textContent += `[ERROR] ${e.message}\n`;
+    }
+  };
+  tick();
+  continuousPingTimer = setInterval(tick, 1200);
+}
+
+function stopContinuousPing() {
+  if (continuousPingTimer) {
+    clearInterval(continuousPingTimer);
+    continuousPingTimer = null;
+  }
+  const s = document.getElementById('ping-t-start');
+  const p = document.getElementById('ping-t-stop');
+  if (s) s.style.display = '';
+  if (p) p.style.display = 'none';
+}
+
 async function runPingDiag() {
   const ip      = document.getElementById('ping-ip').value.trim();
   const timeout = document.getElementById('ping-timeout').value || 2500;
