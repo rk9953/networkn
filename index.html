@@ -1417,7 +1417,7 @@ function updateAgentSelect() {
   if (!sel) return;
   const cur = sel.value;
   sel.innerHTML = `<option value="">Cloud Ping (public IPs)</option>` +
-    agentList.map(a => `<option value="${a.agentId}" ${!a.online?'disabled':''}>🔌 ${a.label}${a.online?''>' (offline)'}</option>`).join('');
+    agentList.map(a => `<option value="${a.agentId}" ${!a.online?'disabled':''}>🔌 ${a.label}${a.online?'':' (offline)'}</option>`).join('');
   sel.value = cur;
 
   const selA = document.getElementById('chart-device');
