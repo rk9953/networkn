@@ -209,8 +209,17 @@ function doPing(ip, timeoutMs = 2500, packetSize = 32) {
     exec(cmd, { timeout: timeoutMs + 3000 }, (error, stdout, stderr) => {
       inFlightPings.delete(key);
       const elapsed = Date.now() - t0;
+      const errStr = (stderr || '') + (error ? error.message : '');
+      if (errStr.includes('not found') || errStr.includes('Operation not permitted') || errStr.includes('socket:')) {
+        return resolve({
+          status: 'down',
+          reason: 'ICMP_NOT_PERMITTED_ON_CLOUD',
+          latency: null,
+          loss: 100,
+          rawLine: 'Cloud host blocks raw ICMP. Use Local Agent for real ICMP ping.'
+        });
+      }
       const result  = parsePingOutput(stdout || '', stderr || '', elapsed);
-      result.raw    = output => output;  // suppress - no raw exposure
       resolve(result);
     });
   });
